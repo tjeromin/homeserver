@@ -69,7 +69,7 @@ Everything outside these folders is lost when a container is recreated, e.g. by 
 
 ### Not mounted on purpose
 
-* **iobroker**: linux packages (about 475 MB) are updated by the image itself on the first start. `/opt/userscripts` only contains the examples; mount it if own scripts are added.
+* **iobroker**: linux packages. The image normally updates them on the first start, but this is switched off with `OFFLINE_MODE=true` (see [Upgrade iobroker](#upgrade-iobroker)). `/opt/userscripts` only contains the examples; mount it if own scripts are added.
 * **jenkins**: npm cache and `libatomic1`. The job installs the package again in every build.
 * **grafana**: `/etc/grafana/provisioning` is empty, because dashboards and data sources are stored in `grafana.db`.
 * **pihole**: log files in `/var/log/pihole`. The query history is in `./etc-pihole`.
@@ -222,8 +222,10 @@ Upgrade one service at a time and check it before starting the next one. Run all
 
 * **Rules**
   * The image only provides the base system and Node.js. js-controller and the adapters live in `./iobroker` and are updated separately (adapters in the admin interface, port 8081).
-  * A new image major version (`latest-v7` -> ...) usually brings a new Node.js version, which older adapters may not support. Update the adapters first and read the [image docs](https://docs.buanet.de/iobroker-docker-image/docs/).
+  * A new image major version (`latest-v8` -> ...) usually brings a new Node.js version, which older adapters may not support. Update the adapters first and read the [image docs](https://docs.buanet.de/iobroker-docker-image/docs/).
   * Don't use the `latest` tag.
+  * `OFFLINE_MODE=true` is needed for `latest-v8`: the nodesource repository for Node.js 18 on Debian 11 is gone (404), so the package update on the first start fails and the container restarts endlessly. Check whether it can be removed with the next major version.
+  * The first line of `./iobroker/iobroker` must be `#!/bin/bash`. With `#!/usr/bin/bash` the v8 image stops at `Checking Database connection... Failed.`, because bash isn't there. Check this again if the ioBroker installer or fixer (`iob fix`) has replaced the file.
 * **Backup**
   ```bash
   docker exec iobroker bash /opt/iobroker/iobroker backup   # saved in ./iobroker/backups
