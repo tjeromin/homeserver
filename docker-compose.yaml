@@ -5,7 +5,11 @@ services:
     restart: unless-stopped
     command: --transaction-isolation=READ-COMMITTED --log-bin=binlog --binlog-format=ROW
     volumes:
-      - /mnt/drive1/mysql:/var/lib/mysql
+      - type: bind
+        source: /mnt/drive1/mysql
+        target: /var/lib/mysql
+        bind:
+          create_host_path: false # fail if drive1 isn't mounted
     env_file:
       - ./env_files/mariadb.env
   #    environment:
@@ -20,7 +24,11 @@ services:
       - mariadb
     volumes:
       - ./nextcloud:/var/www/html
-      - /mnt/drive1/nc_data:/nc_data
+      - type: bind
+        source: /mnt/drive1/nc_data
+        target: /nc_data
+        bind:
+          create_host_path: false # fail if drive1 isn't mounted
     env_file:
       - ./env_files/nextcloud.env
     environment:
@@ -39,7 +47,11 @@ services:
     restart: unless-stopped
     volumes:
       - ./nextcloud:/var/www/html
-      - /mnt/drive1/nc_data:/nc_data
+      - type: bind
+        source: /mnt/drive1/nc_data
+        target: /nc_data
+        bind:
+          create_host_path: false # fail if drive1 isn't mounted
     entrypoint: /cron.sh
     depends_on:
       - mariadb
@@ -106,7 +118,11 @@ services:
     ports:
       - 8086:8086
     volumes:
-      - /mnt/drive1/influxdb:/var/lib/influxdb2
+      - type: bind
+        source: /mnt/drive1/influxdb
+        target: /var/lib/influxdb2
+        bind:
+          create_host_path: false # fail if drive1 isn't mounted
       - ./influxdb/config:/etc/influxdb2
     env_file:
       - ./env_files/influxdb.env

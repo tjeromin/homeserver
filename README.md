@@ -25,6 +25,63 @@ This script has to be configured to read the powermeter:
 #
 ```
 
+## Mounted folders
+
+Everything outside these folders is lost when a container is recreated, e.g. by an upgrade. Checked on 2026-12-27: the running containers match the compose files, and all important data is on the host.
+
+| Container | Host | Container path | Content | Status |
+|---|---|---|---|---|
+| nextcloud, cron-nc | `./nextcloud` | `/var/www/html` | program, apps, `config.php` | required, same in both containers |
+| nextcloud, cron-nc | `/mnt/drive1/nc_data` | `/nc_data` | user files | required, same in both containers |
+| mariadb | `/mnt/drive1/mysql` | `/var/lib/mysql` | databases | required |
+| influxdb | `/mnt/drive1/influxdb` | `/var/lib/influxdb2` | measurements, users, tokens | required |
+| influxdb | `./influxdb/config` | `/etc/influxdb2` | config of the `influx` command | required |
+| iobroker | `./iobroker` | `/opt/iobroker` | js-controller, adapters, settings, scripts, backups | required |
+| grafana | `./grafana/var` | `/var/lib/grafana` | `grafana.db` (dashboards, users, data sources), plugins | required |
+| grafana | `./grafana/grafana.ini` | `/etc/grafana/grafana.ini` | config | required, could be read-only |
+| pihole | `./etc-pihole` | `/etc/pihole` | settings, block lists, query history | required |
+| jenkins | `./jenkins/jenkins_home` | `/var/jenkins_home` | jobs, plugins, credentials, tools | required |
+| jenkins | `./pdf_editor` | `/pdf_editor` | the job deploys the website here | required |
+| caddy | `./caddy/Caddyfile` | `/etc/caddy/Caddyfile` | config | required, could be read-only |
+| caddy | `./caddy/data` | `/data` | https certificates | required |
+| caddy | `./caddy/config` | `/config` | last active config | optional |
+| caddy | `./pdf_editor` | `/pdf_editor` | website, built by jenkins | required, could be read-only |
+| ddclient | `./ddclient/config` | `/config` | config | required |
+| redis | anonymous docker volume | `/data` | Nextcloud cache, file locks and login sessions | **should be a named volume, see below** |
+
+### Rules
+
+* **`/mnt/drive1`**: these mounts use `create_host_path: false`. If the drive isn't mounted, mariadb, influxdb, nextcloud and cron-nc fail to start with `bind source path does not exist`, instead of starting with empty folders on the system disk. Mount the drive (`findmnt /mnt/drive1` must show it), then run `docker compose up -d`.
+* **jenkins**: don't mount `/var/run/docker.sock`. It would give Jenkins full control over the host, and the `pdf_editor` job doesn't need it.
+
+### Recommended changes
+
+* **redis**: use a named volume instead of the anonymous one, so that it is clear what it belongs to and it is found again after `docker compose down`. If the data is lost, users only have to log in again.
+  ```yaml
+  services:
+    redis:
+      volumes:
+        - redis_data:/data
+  volumes:
+    redis_data:
+  ```
+* **caddy, grafana**: append `:ro` to the mounts marked "could be read-only".
+
+### Not mounted on purpose
+
+* **iobroker**: linux packages (about 475 MB) are updated by the image itself on the first start. `/opt/userscripts` only contains the examples; mount it if own scripts are added.
+* **jenkins**: npm cache and `libatomic1`. The job installs the package again in every build.
+* **grafana**: `/etc/grafana/provisioning` is empty, because dashboards and data sources are stored in `grafana.db`.
+* **pihole**: log files in `/var/log/pihole`. The query history is in `./etc-pihole`.
+* **ddclient**: cache with the last ip address.
+
+### Check the mounts
+
+```bash
+docker inspect -f '{{range .Mounts}}{{.Source}} -> {{.Destination}}{{println}}{{end}}' <container>
+docker diff <container>   # files changed outside of the mounts
+```
+
 ## Upgrading the containers
 
 Upgrade one service at a time and check it before starting the next one. Run all commands from the repository folder.
@@ -39,7 +96,7 @@ Upgrade one service at a time and check it before starting the next one. Run all
 | [pihole](#upgrade-pihole) | `pihole-compose.yaml` | `./etc-pihole` | medium |
 | [jenkins](#upgrade-jenkins) | `cicd-compose.yaml` | `./jenkins` | medium |
 | [caddy](#upgrade-caddy) | `docker-compose.yaml` | `./caddy` | low |
-| [redis](#upgrade-redis) | `docker-compose.yaml` | nothing (cache only) | low |
+| [redis](#upgrade-redis) | `docker-compose.yaml` | nothing (cache and login sessions) | low |
 | [ddclient](#upgrade-ddclient) | `docker-compose.yaml` | nothing (config is in git) | low |
 
 ### Before every upgrade
@@ -272,7 +329,7 @@ Upgrade one service at a time and check it before starting the next one. Run all
 
 ### Upgrade redis
 
-* **Backup**: not needed, it only holds the Nextcloud cache and file locks.
+* **Backup**: not needed, it only holds the Nextcloud cache, file locks and login sessions. If the data is lost, users have to log in again.
 * **Upgrade** (moving `alpine` tag)
   ```bash
   docker compose stop cron-nc nextcloud
