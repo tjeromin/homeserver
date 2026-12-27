@@ -116,6 +116,18 @@ Upgrade one service at a time and check it before starting the next one. Run all
   docker tag "$(docker inspect -f '{{.Image}}' $S)" rollback/$S:old
   ```
 
+### Test on a copy first
+
+Do this before major version upgrades of iobroker, nextcloud, mariadb and influxdb, while the live service is still running. For the other services a backup is enough, because a rollback is quick.
+
+* **Use a copy of the real data**, an empty container hides most problems. Never mount the live folders. The copy must be in a folder that docker can see: `/tmp` doesn't work, the folder is empty in the container.
+* **Isolate the container**: no published ports and `--network none`. Otherwise a second ioBroker would poll the modbus device and write duplicate values to influxdb.
+* **Use the same settings** as in the compose file, except for network, ports and data paths.
+* **Not covered**: everything that needs the network (MQTT, modbus, app updates). The checks after the upgrade are still necessary.
+* **iobroker**: see [Upgrade iobroker](#upgrade-iobroker).
+* **mariadb, influxdb**: don't copy the data folder while the database is running, the copy may be inconsistent. Load a dump (influxdb: `influx backup` / `influx restore`) into a test container with the **old** version, stop it, then start the new version on the same test folder.
+* **nextcloud**: also needs a test mariadb (with the dump) and a test redis. Connect the three with a separate network (`docker network create --internal <name>`) instead of `--network none`. Never connect it to the live database or mount `/mnt/drive1/nc_data`.
+
 ### After every upgrade
 
 * `docker ps`: the container is `Up` and its uptime keeps growing (no restart loop).
@@ -226,6 +238,20 @@ Upgrade one service at a time and check it before starting the next one. Run all
   * Don't use the `latest` tag.
   * `OFFLINE_MODE=true` is needed for `latest-v8`: the nodesource repository for Node.js 18 on Debian 11 is gone (404), so the package update on the first start fails and the container restarts endlessly. Check whether it can be removed with the next major version.
   * The first line of `./iobroker/iobroker` must be `#!/bin/bash`. With `#!/usr/bin/bash` the v8 image stops at `Checking Database connection... Failed.`, because bash isn't there. Check this again if the ioBroker installer or fixer (`iob fix`) has replaced the file.
+* **Test on a copy** ([why and rules](#test-on-a-copy-first))
+  ```bash
+  TAG=latest-v9   # new version
+  mkdir "${BK:?}/test" && cp -a iobroker "$BK/test/"
+  rm -f "${BK:?}"/test/iobroker/log/*   # only the copy, so that the log starts empty
+  docker pull buanet/iobroker:$TAG
+  docker run -d --name iobroker-test --network none --hostname iobroker -e OFFLINE_MODE=true \
+    -v "$BK/test/iobroker:/opt/iobroker" buanet/iobroker:$TAG
+  sleep 90; docker ps -a --filter name=iobroker-test   # must be "Up", not "Exited"
+  docker logs --tail 30 iobroker-test                  # must reach "Step 5 of 5"
+  grep -hE 'started with pid|error|warn' "$BK"/test/iobroker/log/iobroker.*.log
+  ```
+  * Every enabled adapter must be `started with pid`. Network errors (`EAI_AGAIN`, `ENETUNREACH`) are expected.
+  * Clean up: `docker rm -f iobroker-test && rm -rf "${BK:?}/test"`
 * **Backup**
   ```bash
   docker exec iobroker bash /opt/iobroker/iobroker backup   # saved in ./iobroker/backups
