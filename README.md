@@ -69,7 +69,7 @@ Everything outside these folders is lost when a container is recreated, e.g. by 
 
 ### Not mounted on purpose
 
-* **iobroker**: linux packages. The image normally updates them on the first start, but this is switched off with `OFFLINE_MODE=true` (see [Upgrade iobroker](#upgrade-iobroker)). `/opt/userscripts` only contains the examples; mount it if own scripts are added.
+* **iobroker**: linux packages. They come with the image; since `latest-v9` it no longer updates them on the first start. `/opt/userscripts` only contains the examples; mount it if own scripts are added.
 * **jenkins**: npm cache and `libatomic1`. The job installs the package again in every build.
 * **grafana**: `/etc/grafana/provisioning` is empty, because dashboards and data sources are stored in `grafana.db`.
 * **pihole**: log files in `/var/log/pihole`. The query history is in `./etc-pihole`.
@@ -234,21 +234,22 @@ Do this before major version upgrades of iobroker, nextcloud, mariadb and influx
 
 * **Rules**
   * The image only provides the base system and Node.js. js-controller and the adapters live in `./iobroker` and are updated separately (adapters in the admin interface, port 8081).
-  * A new image major version (`latest-v8` -> ...) usually brings a new Node.js version, which older adapters may not support. Update the adapters first and read the [image docs](https://docs.buanet.de/iobroker-docker-image/docs/).
+  * A new image major version (`latest-v9` -> ...) usually brings a new Node.js version, which older adapters may not support. Update the adapters first and read the [image docs](https://docs.buanet.de/iobroker-docker-image/docs/).
   * Don't use the `latest` tag.
-  * `OFFLINE_MODE=true` is needed for `latest-v8`: the nodesource repository for Node.js 18 on Debian 11 is gone (404), so the package update on the first start fails and the container restarts endlessly. Check whether it can be removed with the next major version.
-  * The first line of `./iobroker/iobroker` must be `#!/bin/bash`. With `#!/usr/bin/bash` the v8 image stops at `Checking Database connection... Failed.`, because bash isn't there. Check this again if the ioBroker installer or fixer (`iob fix`) has replaced the file.
+  * `OFFLINE_MODE=true` is no longer needed since `latest-v9`. Only for a rollback to `latest-v8` it has to be added again (`environment`), otherwise the container restarts endlessly, because the nodesource repository for Node.js 18 on Debian 11 is gone (404).
+  * `latest-v9` replaces `./iobroker/iobroker` with its own version on the first start. That version is not tested with `latest-v8` (which already failed with `#!/usr/bin/bash` as the first line), so for a rollback restore the whole `./iobroker` folder from the backup.
 * **Test on a copy** ([why and rules](#test-on-a-copy-first))
   ```bash
-  TAG=latest-v9   # new version
+  TAG=latest-v10   # new version
   mkdir "${BK:?}/test" && cp -a iobroker "$BK/test/"
   rm -f "${BK:?}"/test/iobroker/log/*   # only the copy, so that the log starts empty
   docker pull buanet/iobroker:$TAG
-  docker run -d --name iobroker-test --network none --hostname iobroker -e OFFLINE_MODE=true \
+  docker run -d --name iobroker-test --network none --hostname iobroker \
     -v "$BK/test/iobroker:/opt/iobroker" buanet/iobroker:$TAG
-  sleep 90; docker ps -a --filter name=iobroker-test   # must be "Up", not "Exited"
+  timeout 180 sh -c 'until docker logs iobroker-test 2>&1 | grep -q "Step 5 of 5"; do sleep 2; done'; sleep 40   # adapters start one by one
+  docker ps -a --filter name=iobroker-test             # must be "Up", not "Exited"
   docker logs --tail 30 iobroker-test                  # must reach "Step 5 of 5"
-  grep -hE 'started with pid|error|warn' "$BK"/test/iobroker/log/iobroker.*.log
+  grep -hE 'started with pid|error|warn' "$BK"/test/iobroker/log/iobroker.2*.log
   ```
   * Every enabled adapter must be `started with pid`. Network errors (`EAI_AGAIN`, `ENETUNREACH`) are expected.
   * Clean up: `docker rm -f iobroker-test && rm -rf "${BK:?}/test"`

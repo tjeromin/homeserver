@@ -99,7 +99,7 @@ services:
       - 1.1.1.1
 
   iobroker:
-    image: buanet/iobroker:latest-v8
+    image: buanet/iobroker:latest-v9
     container_name: iobroker
     hostname: iobroker
     restart: always
@@ -110,8 +110,6 @@ services:
       - 1882:1882
     volumes:
       - ./iobroker:/opt/iobroker
-    environment:
-      - OFFLINE_MODE=true # skip linux package updates on first start, the nodesource repo of this image is gone (404) and the start would fail
 
   influxdb:
     image: influxdb:2
