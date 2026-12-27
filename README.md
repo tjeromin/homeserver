@@ -25,6 +25,277 @@ This script has to be configured to read the powermeter:
 #
 ```
 
+## Upgrading the containers
+
+Upgrade one service at a time and check it before starting the next one. Run all commands from the repository folder.
+
+| Service | Compose file | Back up first | Risk |
+|---|---|---|---|
+| [nextcloud + cron-nc](#upgrade-nextcloud--cron-nc) | `docker-compose.yaml` | database dump, `./nextcloud` | high |
+| [mariadb](#upgrade-mariadb) | `docker-compose.yaml` | database dump, `/mnt/drive1/mysql` | high |
+| [influxdb](#upgrade-influxdb) | `docker-compose.yaml` | `/mnt/drive1/influxdb`, `./influxdb/config`, API tokens | high |
+| [iobroker](#upgrade-iobroker) | `docker-compose.yaml` | `./iobroker` | high |
+| [grafana](#upgrade-grafana) | `docker-compose.yaml` | `./grafana` | medium |
+| [pihole](#upgrade-pihole) | `pihole-compose.yaml` | `./etc-pihole` | medium |
+| [jenkins](#upgrade-jenkins) | `cicd-compose.yaml` | `./jenkins` | medium |
+| [caddy](#upgrade-caddy) | `docker-compose.yaml` | `./caddy` | low |
+| [redis](#upgrade-redis) | `docker-compose.yaml` | nothing (cache only) | low |
+| [ddclient](#upgrade-ddclient) | `docker-compose.yaml` | nothing (config is in git) | low |
+
+### Before every upgrade
+
+* **Don't rely on the nightly backup alone.** `backup/backup.py` only saves `grafana`, `influxdb` (config only, not the data), `iobroker` and `nextcloud` (without user files). It doesn't save the MariaDB database, the InfluxDB data, `env_files`, `etc-pihole`, `jenkins` or `caddy`. The disk mirrors do copy the database files, but while the databases are running, so those copies may be inconsistent.
+* **Never use `--remove-orphans`.** All three compose files share the project name `homeserver`, so it would delete the containers of the other files (e.g. pihole and jenkins).
+* Read the release notes of the new version.
+* Create a backup folder. The name must not start with `backup_`, otherwise `backup.py` counts it as one of its own backups and deletes it:
+  ```bash
+  BK=/mnt/drive1/backups/upgrade_$(date +%F)
+  sudo install -d -m 700 -o "$USER" "$BK"
+  cp -a docker-compose.yaml pihole-compose.yaml cicd-compose.yaml env_files "$BK"/
+  ```
+* Keep the old image, because tags like `latest` or `influxdb:2` move:
+  ```bash
+  S=grafana   # container name
+  docker tag "$(docker inspect -f '{{.Image}}' $S)" rollback/$S:old
+  ```
+
+### After every upgrade
+
+* `docker ps`: the container is `Up` and its uptime keeps growing (no restart loop).
+* `docker logs --since 10m <container>`: no repeated errors.
+* Do the service-specific checks below.
+* Commit the changed compose file.
+* After a few days without problems: `docker rmi rollback/<container>:old` and delete the backup folder.
+
+### Rollback
+
+* Stop the service: `docker compose stop <service>`
+* Move the new data folder away and restore the one from the backup. Changing only the image is often not enough, because older versions usually can't read data that a newer version has migrated.
+* Set `image: rollback/<container>:old` (or the old version tag) in the compose file and run `docker compose up -d <service>`.
+* For pihole and jenkins add `-f pihole-compose.yaml` / `-f cicd-compose.yaml` after `docker compose`.
+
+### Upgrade nextcloud + cron-nc
+
+* **Rules**
+  * Only one major version at a time (33 -> 34 -> 35). The container refuses to start if a version is skipped.
+  * `nextcloud` and `cron-nc` must always have the same tag.
+  * Check that the new version supports the installed MariaDB version ([system requirements](https://docs.nextcloud.com/server/latest/admin_manual/installation/system_requirements.html), select the version there).
+* **Backup** (the user files in `/mnt/drive1/nc_data` are too big for this; check that the weekly mirror on `/mnt/drive2` is recent)
+  ```bash
+  docker compose stop cron-nc nextcloud
+  docker exec mariadb sh -c 'mariadb-dump --single-transaction --no-tablespaces -u"$MARIADB_USER" -p"$MARIADB_PASSWORD" "$MARIADB_DATABASE"' > "$BK/nextcloud.sql"
+  tail -n 1 "$BK/nextcloud.sql"   # must be "-- Dump completed on ..."
+  sudo tar czf "$BK/nextcloud.tgz" nextcloud
+  ```
+* **Upgrade**
+  * Change the tag of `nextcloud` **and** `cron-nc` in `docker-compose.yaml`.
+  ```bash
+  docker compose pull nextcloud cron-nc
+  docker compose up -d nextcloud
+  docker logs -f nextcloud        # wait until the upgrade is finished and apache has started
+  docker compose up -d cron-nc
+  docker exec -u www-data nextcloud php occ db:add-missing-indices
+  docker exec -u www-data nextcloud php occ app:update --all
+  ```
+* **Check**
+  * `docker exec -u www-data nextcloud php occ status` shows the new version, `maintenance: false` and `needsDbUpgrade: false`.
+  * `docker exec -u www-data nextcloud php occ setupchecks` shows no errors, and "Cron last run" is only a few minutes old.
+  * `docker exec -u www-data nextcloud php occ app:list`: needed apps (e.g. `groupfolders`) are still enabled. Incompatible apps get disabled by the upgrade.
+  * Log in via https, open a file, upload a file, sync a client.
+* **Rollback**: restore `./nextcloud` **and** the database:
+  ```bash
+  docker exec -i mariadb sh -c 'mariadb -u"$MARIADB_USER" -p"$MARIADB_PASSWORD" "$MARIADB_DATABASE"' < "$BK/nextcloud.sql"
+  ```
+
+### Upgrade mariadb
+
+* **Rules**
+  * Prefer LTS versions that the installed Nextcloud version supports.
+  * `MARIADB_AUTO_UPGRADE=1` must be set (it is, in `env_files/mariadb.env`). It upgrades the system tables on the first start.
+  * Don't start an older version on upgraded data. Going back means restoring the backup.
+* **Backup**
+  ```bash
+  docker compose stop cron-nc nextcloud
+  docker exec mariadb sh -c 'mariadb-dump --single-transaction --no-tablespaces -u"$MARIADB_USER" -p"$MARIADB_PASSWORD" "$MARIADB_DATABASE"' > "$BK/nextcloud.sql"
+  tail -n 1 "$BK/nextcloud.sql"   # must be "-- Dump completed on ..."
+  docker compose stop -t 120 mariadb   # a clean shutdown is required for the upgrade
+  sudo cp -a /mnt/drive1/mysql "$BK/mysql"
+  ```
+* **Upgrade**
+  * Change the tag in `docker-compose.yaml`.
+  ```bash
+  docker compose pull mariadb
+  docker compose up -d mariadb
+  docker logs -f mariadb          # wait for "ready for connections"
+  docker compose up -d nextcloud cron-nc
+  ```
+* **Check**
+  * `docker exec mariadb healthcheck.sh --connect --innodb_initialized && echo ok`
+  * `docker exec mariadb mariadb --version` and `docker exec mariadb cat /var/lib/mysql/mariadb_upgrade_info` show the same new version.
+  * `docker exec -u www-data nextcloud php occ status` works, and login to Nextcloud works.
+
+### Upgrade influxdb
+
+* **Rules**
+  * Stay on `influxdb:2`. `latest` is InfluxDB 3, a different product generation and not a simple upgrade.
+  * `influxdb:2` is a moving tag: a `pull` can jump several minor versions. Read the [release notes](https://docs.influxdata.com/influxdb/v2/reference/release-notes/influxdb/).
+  * From 2.9 on, API tokens are only stored as hashes. Before upgrading from an older version, save all tokens that are still needed in plain text. Going back to a version before 2.8 afterwards deletes all tokens, so a rollback needs the data backup.
+* **Backup** (measurements are lost while influxdb is stopped)
+  ```bash
+  docker exec influxdb sh -c 'influx auth list -t "$INFLUXDB_API_TOKEN"' > "$BK/influx-tokens.txt"
+  docker compose pull influxdb    # before the stop, keeps the downtime short
+  docker compose stop -t 60 influxdb
+  sudo cp -a /mnt/drive1/influxdb "$BK/influxdb-data"
+  sudo cp -a influxdb/config "$BK/influxdb-config"
+  ```
+* **Upgrade**
+  ```bash
+  docker compose up -d influxdb
+  ```
+* **Check**
+  * `docker exec influxdb influxd version` shows the new version and `docker exec influxdb influx ping` returns `OK`.
+  * All buckets are there (`smarthome`, `smarthome-history`, ...): `docker exec influxdb sh -c 'influx bucket list -t "$INFLUXDB_API_TOKEN"'`
+  * New values from ioBroker arrive (the result must not be empty):
+    ```bash
+    docker exec influxdb sh -c 'influx query --org tino -t "$INFLUXDB_API_TOKEN" "from(bucket:\"smarthome\") |> range(start:-10m) |> count()"'
+    ```
+  * The Grafana dashboards show old and new data.
+
+### Upgrade iobroker
+
+* **Rules**
+  * The image only provides the base system and Node.js. js-controller and the adapters live in `./iobroker` and are updated separately (adapters in the admin interface, port 8081).
+  * A new image major version (`latest-v7` -> ...) usually brings a new Node.js version, which older adapters may not support. Update the adapters first and read the [image docs](https://docs.buanet.de/iobroker-docker-image/docs/).
+  * Don't use the `latest` tag.
+* **Backup**
+  ```bash
+  docker exec iobroker bash /opt/iobroker/iobroker backup   # saved in ./iobroker/backups
+  docker exec iobroker bash /opt/iobroker/iobroker list instances > "$BK/iobroker-instances.txt"
+  docker compose stop -t 60 iobroker
+  sudo tar czf "$BK/iobroker.tgz" iobroker
+  ```
+* **Upgrade**
+  * Change the tag in `docker-compose.yaml`.
+  ```bash
+  docker compose pull iobroker
+  docker compose up -d iobroker
+  docker logs -f iobroker         # the first start can take several minutes
+  ```
+  * If adapters don't start: reinstall them in the admin interface. If that doesn't help, start with an empty `./iobroker` folder and restore the ioBroker backup (see image docs).
+* **Check**
+  * `docker ps` shows `healthy`.
+  * `docker exec iobroker bash /opt/iobroker/iobroker list instances`: the same instances are enabled as in `iobroker-instances.txt`.
+  * In the admin interface all instances are green and the log has no new errors.
+  * MQTT devices are connected (sonoff port 1883, shelly port 1882) and the powermeter values change.
+  * New values arrive in influxdb (see query above).
+
+### Upgrade grafana
+
+* **Rules**
+  * Read the [upgrade guide](https://grafana.com/docs/grafana/latest/upgrade-guide/) for breaking changes, especially for major versions.
+  * Update the plugins before upgrading Grafana.
+* **Backup**
+  ```bash
+  docker compose stop grafana
+  sudo tar czf "$BK/grafana.tgz" grafana
+  ```
+* **Upgrade**
+  * Change the tag in `docker-compose.yaml`.
+  ```bash
+  docker compose pull grafana
+  docker compose up -d grafana
+  ```
+* **Check**
+  * `curl -s localhost:3000/api/health` shows `"database": "ok"` and the new version.
+  * `docker logs --since 10m grafana` shows no migration or plugin errors.
+  * Login works, the dashboards show data, and the InfluxDB data source passes "Save & test".
+
+### Upgrade pihole
+
+* **Rules**
+  * While pihole is down, devices that use it have no DNS. Pull the new image before stopping it.
+  * `pihole -up` doesn't work in the container.
+* **Backup**
+  * Change the tag in `pihole-compose.yaml` first, so that the new image can be pulled.
+  ```bash
+  docker compose -f pihole-compose.yaml pull
+  docker compose -f pihole-compose.yaml stop
+  sudo tar czf "$BK/etc-pihole.tgz" etc-pihole
+  ```
+* **Upgrade**
+  ```bash
+  docker compose -f pihole-compose.yaml up -d
+  ```
+* **Check**
+  * `docker ps` shows `healthy`, and `docker exec pihole pihole -v` shows the new versions.
+  * `docker exec pihole pihole status`: FTL is listening and blocking is enabled.
+  * `dig +short @127.0.0.1 example.com` returns an ip address.
+  * The web interface (port 85) works, and the settings and block lists are still there.
+
+### Upgrade jenkins
+
+* **Rules**
+  * Stay on the `lts` tag. It is a moving tag, so a `pull` is enough.
+  * Make sure no build is running.
+* **Backup**
+  ```bash
+  docker compose -f cicd-compose.yaml stop -t 60
+  sudo tar czf "$BK/jenkins.tgz" jenkins
+  ```
+* **Upgrade**
+  ```bash
+  docker compose -f cicd-compose.yaml pull
+  docker compose -f cicd-compose.yaml up -d
+  ```
+  * Then update the plugins: Manage Jenkins -> Plugins.
+* **Check**
+  * `curl -sI localhost:8088/login | grep -i x-jenkins` shows the new version.
+  * Manage Jenkins shows no plugin errors.
+  * Run the `pdf_editor` job once. It must also start from a GitHub push (webhook via caddy).
+
+### Upgrade caddy
+
+* **Backup** (contains the https certificates; if lost, caddy requests new ones)
+  ```bash
+  sudo tar czf "$BK/caddy.tgz" caddy
+  ```
+* **Upgrade** (moving `latest` tag; all websites are offline for a few seconds)
+  ```bash
+  docker compose pull caddy
+  docker compose up -d caddy
+  ```
+* **Check**
+  * `docker exec caddy caddy version` shows the new version.
+  * `docker exec caddy caddy validate --config /etc/caddy/Caddyfile` ends with `Valid configuration`.
+  * `docker logs --since 10m caddy` shows no certificate or cloudflare errors.
+  * Nextcloud and Grafana open via https, and the pdf editor opens on port 5555.
+
+### Upgrade redis
+
+* **Backup**: not needed, it only holds the Nextcloud cache and file locks.
+* **Upgrade** (moving `alpine` tag)
+  ```bash
+  docker compose stop cron-nc nextcloud
+  docker compose pull redis
+  docker compose up -d redis
+  docker compose up -d nextcloud cron-nc
+  ```
+* **Check**
+  * `docker exec redis redis-cli ping` returns `PONG`.
+  * `docker exec redis redis-cli dbsize` is greater than 0 after opening Nextcloud.
+
+### Upgrade ddclient
+
+* **Backup**: not needed, `ddclient/config/ddclient.conf` is in git and the token is in `env_files/global.env`.
+* **Upgrade** (moving `latest` tag)
+  ```bash
+  docker compose pull ddclient
+  docker compose up -d ddclient
+  ```
+* **Check**
+  * `docker logs --since 10m ddclient` shows no errors. `SUCCESS: ... IPv4 address set to ...` only appears when the ip address has changed.
+  * The A record in Cloudflare matches the public ip address of the router.
+
 ## Installation and configuration
 
 ### Hostname / ip address
@@ -41,13 +312,13 @@ Only the local ip address (see above).
 
 #### Update
 
-To update nextcloud just change the tag in docker-compose.yaml to the next major version. Don't skip a major verison.
+See [Upgrade nextcloud + cron-nc](#upgrade-nextcloud--cron-nc).
 
 ### MariaDB
 
 #### Update
 
-To update mariadb just change the tag in docker-compose.yaml to any higher version. MARIADB_AUTO_UPGRADE=1 has to be set. Don't remove the container.
+See [Upgrade mariadb](#upgrade-mariadb).
 
 ### cronjobs
 cronjobs must run contained in installation folder.
