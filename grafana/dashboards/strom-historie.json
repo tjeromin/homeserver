@@ -211,7 +211,7 @@
             "uid": "b303d37b-c95d-43d9-aece-e9ea007c523a"
           },
           "hide": false,
-          "query": "import \"date\"\r\nimport \"timezone\"\r\n\r\noption location = timezone.location(name: \"Europe/Berlin\")\r\n\r\ncarportWh = from(bucket: \"smarthome-history\")\r\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\r\n  |> filter(fn: (r) => r[\"_measurement\"] == \"power\")\r\n  |> filter(fn: (r) => r[\"_field\"] == \"producedPower\" and r[\"location\"] == \"carport\")\r\n  |> integral(unit: 1h)\r\n  |> findRecord(fn: (key) => true, idx: 0)\r\n\r\ntotalkWh = from(bucket: \"smarthome-history\")\r\n  |> range(start: date.truncate(t: v.timeRangeStart, unit: 1d), stop: v.timeRangeStop)\r\n  |> filter(fn: (r) => r[\"_measurement\"] == \"power\")\r\n  |> filter(fn: (r) => (r[\"_field\"] == \"dailyProducedWh\" and r[\"location\"] == \"roof-total\"))\r\n  |> aggregateWindow(every: 1d, fn: last)\r\n  |> sum()\r\n  |> map(fn: (r) => ({ r with myValue: 0.001 * (r._value + carportWh._value) }))\r\n  |> drop(columns: [\"_value\"])\r\n  |> yield(name: \"totalkWh\")\r\n  |> findRecord(fn: (key) => true, idx: 0)\r\n\r\nfrom(bucket: \"smarthome-history\")\r\n  |> range(start: date.truncate(t: v.timeRangeStart, unit: 1d), stop: v.timeRangeStop)\r\n  |> filter(fn: (r) => r[\"_measurement\"] == \"power\")\r\n  |> filter(fn: (r) => (r[\"_field\"] == \"exportedkWh\" and r[\"device\"] == \"smartmeter\") or (r[\"_field\"] == \"importedkWh\" and r[\"device\"] == \"smartmeter\"))\r\n  |> spread()\r\n  |> pivot(rowKey: [\"_measurement\"], columnKey: [\"_field\"], valueColumn: \"_value\")\r\n  |> map(fn: (r) => ({ r with consumption: r[\"importedkWh\"] + totalkWh.myValue - r[\"exportedkWh\"], selfUsedkWh: totalkWh.myValue - r[\"exportedkWh\"] }))\r\n  |> map(fn: (r) => ({ r with saved: r[\"selfUsedkWh\"] * 0.34, sold: r[\"exportedkWh\"] * 0.082, autarky: r[\"selfUsedkWh\"] / r[\"consumption\"] }))\r\n  |> yield(name: \"Verbrauch\")",
+          "query": "import \"date\"\r\nimport \"timezone\"\r\n\r\noption location = timezone.location(name: \"Europe/Berlin\")\r\n\r\ncarportWh = from(bucket: \"smarthome-history\")\r\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\r\n  |> filter(fn: (r) => r[\"_measurement\"] == \"power\")\r\n  |> filter(fn: (r) => r[\"_field\"] == \"producedPower\" and r[\"location\"] == \"carport\")\r\n  |> integral(unit: 1h)\r\n  |> findRecord(fn: (key) => true, idx: 0)\r\n\r\ntotalkWh = from(bucket: \"smarthome-history\")\r\n  |> range(start: date.truncate(t: v.timeRangeStart, unit: 1d), stop: v.timeRangeStop)\r\n  |> filter(fn: (r) => r[\"_measurement\"] == \"power\")\r\n  |> filter(fn: (r) => (r[\"_field\"] == \"dailyProducedWh\" and r[\"location\"] == \"roof-total\"))\r\n  |> aggregateWindow(every: 1d, fn: last)\r\n  |> sum()\r\n  |> map(fn: (r) => ({ r with myValue: 0.001 * (r._value + carportWh._value) }))\r\n  |> drop(columns: [\"_value\"])\r\n  |> yield(name: \"totalkWh\")\r\n  |> findRecord(fn: (key) => true, idx: 0)\r\n\r\nfrom(bucket: \"smarthome-history\")\r\n  |> range(start: date.truncate(t: v.timeRangeStart, unit: 1d), stop: v.timeRangeStop)\r\n  |> filter(fn: (r) => r[\"_measurement\"] == \"power\")\r\n  |> filter(fn: (r) => (r[\"_field\"] == \"exportedkWh\" and r[\"device\"] == \"smartmeter\") or (r[\"_field\"] == \"importedkWh\" and r[\"device\"] == \"smartmeter\"))\r\n  |> spread()\r\n  |> pivot(rowKey: [\"_measurement\"], columnKey: [\"_field\"], valueColumn: \"_value\")\r\n  |> map(fn: (r) => ({ r with consumption: r[\"importedkWh\"] + totalkWh.myValue - r[\"exportedkWh\"], selfUsedkWh: totalkWh.myValue - r[\"exportedkWh\"] }))\r\n  |> map(fn: (r) => ({ r with saved: r[\"selfUsedkWh\"] * float(v: ${strompreis}), sold: r[\"exportedkWh\"] * float(v: ${verguetung}), autarky: r[\"selfUsedkWh\"] / r[\"consumption\"] }))\r\n  |> yield(name: \"Verbrauch\")",
           "refId": "Verbrauch brutto history"
         }
       ],
@@ -775,6 +775,44 @@
         "queryValue": "",
         "skipUrlSync": false,
         "type": "custom"
+      },
+      {
+        "current": {
+          "text": "0.24",
+          "value": "0.24"
+        },
+        "hide": 0,
+        "label": "Strompreis €/kWh",
+        "name": "strompreis",
+        "options": [
+          {
+            "selected": true,
+            "text": "0.24",
+            "value": "0.24"
+          }
+        ],
+        "query": "0.24",
+        "skipUrlSync": false,
+        "type": "textbox"
+      },
+      {
+        "current": {
+          "text": "0.082",
+          "value": "0.082"
+        },
+        "hide": 0,
+        "label": "Einspeisevergütung €/kWh",
+        "name": "verguetung",
+        "options": [
+          {
+            "selected": true,
+            "text": "0.082",
+            "value": "0.082"
+          }
+        ],
+        "query": "0.082",
+        "skipUrlSync": false,
+        "type": "textbox"
       }
     ]
   },

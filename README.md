@@ -498,6 +498,8 @@ example.org { ... }
 
 ### grafana
 
+`grafana/dashboards/` holds exports of "Batterie Simulation", "Strom heute" and "Strom Historie", which have input boxes for the prices. Grafana uses its own copy in `grafana.db`, so export a dashboard again after changing it in Grafana.
+
 #### Dashboard "Batterie Simulation"
 
 [grafana/dashboards/batterie-simulation.json](grafana/dashboards/batterie-simulation.json) simulates a battery with the measured grid power, to see if buying one makes sense. It only reads `smarthome-history`. Prices, capacity, power and efficiency can be changed at the top of the dashboard.

@@ -945,7 +945,7 @@
             "type": "influxdb",
             "uid": "b303d37b-c95d-43d9-aece-e9ea007c523a"
           },
-          "query": "import \"timezone\"\r\n\r\noption location = timezone.location(name: \"Europe/Berlin\")\r\n\r\npv = from(bucket: \"smarthome\")\r\n  |> range(start: today())\r\n  |> filter(fn: (r) => r._measurement == \"power\" and r._field == \"dailyProducedWh\")\r\n  |> last()\r\n  |> findRecord(fn: (key) => true, idx: 0)\r\n\r\ntotalkWh = from(bucket: \"smarthome\")\r\n  |> range(start: today())\r\n  |> filter(fn: (r) => r._measurement == \"power\" and r._field == \"producedPowerBalkon\")\r\n  |> aggregateWindow(every: 1m, fn: mean)\r\n  |> integral()\r\n  |> map(fn: (r) => ({ r with _value: r._value * 0.001 / 3600. + pv._value * 0.001 }))\r\n  |> last()\r\n  |> findRecord(fn: (key) => true, idx: 0)\r\n\r\nfrom(bucket: \"smarthome\")\r\n  |> range(start: today())\r\n  |> filter(fn: (r) => r._measurement == \"power\")\r\n  |> filter(fn: (r) => r._field == \"exportedkWh\" or r._field == \"importedkWh\")\r\n  |> spread()\r\n  |> pivot(rowKey: [\"_measurement\"], columnKey: [\"_field\"], valueColumn: \"_value\")\r\n  |> map(fn: (r) => ({ r: (totalkWh._value - r[\"exportedkWh\"]) * 0.34 }))",
+          "query": "import \"timezone\"\r\n\r\noption location = timezone.location(name: \"Europe/Berlin\")\r\n\r\npv = from(bucket: \"smarthome\")\r\n  |> range(start: today())\r\n  |> filter(fn: (r) => r._measurement == \"power\" and r._field == \"dailyProducedWh\")\r\n  |> last()\r\n  |> findRecord(fn: (key) => true, idx: 0)\r\n\r\ntotalkWh = from(bucket: \"smarthome\")\r\n  |> range(start: today())\r\n  |> filter(fn: (r) => r._measurement == \"power\" and r._field == \"producedPowerBalkon\")\r\n  |> aggregateWindow(every: 1m, fn: mean)\r\n  |> integral()\r\n  |> map(fn: (r) => ({ r with _value: r._value * 0.001 / 3600. + pv._value * 0.001 }))\r\n  |> last()\r\n  |> findRecord(fn: (key) => true, idx: 0)\r\n\r\nfrom(bucket: \"smarthome\")\r\n  |> range(start: today())\r\n  |> filter(fn: (r) => r._measurement == \"power\")\r\n  |> filter(fn: (r) => r._field == \"exportedkWh\" or r._field == \"importedkWh\")\r\n  |> spread()\r\n  |> pivot(rowKey: [\"_measurement\"], columnKey: [\"_field\"], valueColumn: \"_value\")\r\n  |> map(fn: (r) => ({ r: (totalkWh._value - r[\"exportedkWh\"]) * float(v: ${strompreis}) }))",
           "refId": "A"
         }
       ],
@@ -1011,7 +1011,7 @@
             "type": "influxdb",
             "uid": "b303d37b-c95d-43d9-aece-e9ea007c523a"
           },
-          "query": "import \"timezone\"\r\n\r\noption location = timezone.location(name: \"Europe/Berlin\")\r\n\r\nfrom(bucket: \"smarthome\")\r\n  |> range(start: today())\r\n  |> filter(fn: (r) => r._measurement == \"power\")\r\n  |> filter(fn: (r) => r._field == \"exportedkWh\")\r\n  |> spread()\r\n  |> map(fn: (r) => ({ r: r._value * 0.082 }))",
+          "query": "import \"timezone\"\r\n\r\noption location = timezone.location(name: \"Europe/Berlin\")\r\n\r\nfrom(bucket: \"smarthome\")\r\n  |> range(start: today())\r\n  |> filter(fn: (r) => r._measurement == \"power\")\r\n  |> filter(fn: (r) => r._field == \"exportedkWh\")\r\n  |> spread()\r\n  |> map(fn: (r) => ({ r: r._value * float(v: ${verguetung}) }))",
           "refId": "A"
         }
       ],
@@ -1849,7 +1849,46 @@
   "schemaVersion": 39,
   "tags": [],
   "templating": {
-    "list": []
+    "list": [
+      {
+        "current": {
+          "text": "0.24",
+          "value": "0.24"
+        },
+        "hide": 0,
+        "label": "Strompreis €/kWh",
+        "name": "strompreis",
+        "options": [
+          {
+            "selected": true,
+            "text": "0.24",
+            "value": "0.24"
+          }
+        ],
+        "query": "0.24",
+        "skipUrlSync": false,
+        "type": "textbox"
+      },
+      {
+        "current": {
+          "text": "0.082",
+          "value": "0.082"
+        },
+        "hide": 0,
+        "label": "Einspeisevergütung €/kWh",
+        "name": "verguetung",
+        "options": [
+          {
+            "selected": true,
+            "text": "0.082",
+            "value": "0.082"
+          }
+        ],
+        "query": "0.082",
+        "skipUrlSync": false,
+        "type": "textbox"
+      }
+    ]
   },
   "time": {
     "from": "now/d",
