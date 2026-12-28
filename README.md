@@ -536,7 +536,7 @@ example.org { ... }
 
 ### grafana
 
-`grafana/dashboards/` holds exports of "Batterie Simulation", "Strom heute" and "Strom Historie", which have input boxes for the prices. Grafana uses its own copy in `grafana.db`, so export a dashboard again after changing it in Grafana.
+`grafana/dashboards/` holds exports of all dashboards: "Batterie Simulation", "Strom heute", "Strom Historie" (these three have input boxes for the prices) and "System Stats". Grafana uses its own copy in `grafana.db`, so export a dashboard again after changing it in Grafana.
 
 #### Dashboard "Batterie Simulation"
 
