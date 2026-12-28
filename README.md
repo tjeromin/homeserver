@@ -99,6 +99,20 @@ Upgrade one service at a time and check it before starting the next one. Run all
 | [redis](#upgrade-redis) | `docker-compose.yaml` | nothing (cache and login sessions) | low |
 | [ddclient](#upgrade-ddclient) | `docker-compose.yaml` | nothing (config is in git) | low |
 
+### Check for updates
+
+```bash
+update_check/check_updates.py
+```
+
+* It only reads: nothing is pulled, restarted or changed. The versions come from the image registries.
+* **Only LTS versions** are reported for mariadb and jenkins. The other projects have no LTS version, there the newest stable version is used (column `CHANNEL`).
+* `pull`: the tag in the compose file already points to a newer image. `tag ...`: the tag in the compose file has to be changed.
+* The rules per image are in `CHANNELS` at the top of the script. Add new images there, otherwise only their current tag is checked (`no rule`). New compose files must be added to `COMPOSE_FILES`.
+* Exit code: 0 = up to date, 1 = updates available, 2 = a check failed.
+* It needs `python3-yaml` and access to docker.
+* `disk_scripts/check_disk.py` runs it every Sunday (cron job of root) and sends the result in its mail.
+
 ### Before every upgrade
 
 * **Don't rely on the nightly backup alone.** `backup/backup.py` only saves `grafana`, `influxdb` (config only, not the data), `iobroker` and `nextcloud` (without user files). It doesn't save the MariaDB database, the InfluxDB data, `env_files`, `etc-pihole`, `jenkins` or `caddy`. The disk mirrors do copy the database files, but while the databases are running, so those copies may be inconsistent.
@@ -455,7 +469,29 @@ Don't restore an ioBroker backup (`./iobroker/backups`) that was created with js
 The ip address has to be set in following places:
 * pihole web interface (port 85) -> setting -> local dns -> new entry (homeserver:192.168.178.???)
 * tasmota mqtt config
+* router: fixed ip address for the server, and local DNS server (see [DNS](#dns))
 * shelly mqtt config
+
+### DNS
+
+Pihole is the DNS server of the home network and runs on this server (port 53). The address of the DNS server is **only set in the router** (`192.168.178.1`), which sends it to all devices via DHCP. The server itself gets it the same way (NetworkManager, no own DNS setting).
+
+Settings in the router (FRITZ!Box, the menu names can differ between versions):
+* Home Network -> Network -> edit the server -> always assign the same IPv4 address. Otherwise the address can change and the DNS server is wrong.
+* Home Network -> Network -> Network Settings -> IPv4 settings -> Local DNS server: ip address of the server.
+
+Devices use the new setting after they reconnect. The router also announces itself as DNS server via IPv6. Devices that use it may bypass the blocking of pihole.
+
+**Check** (on the server)
+```bash
+ip -4 -br addr show eno1               # ip address of the server
+resolvectl dns eno1                    # the first address must be the same
+dig +short @<ip address> example.com   # must return an ip address
+```
+
+If the address is wrong, every DNS lookup on the server takes about 3 seconds longer.
+
+**Open (2026-12-28)**: the router still sends `192.168.178.42`, where no device answers. The server has `192.168.178.68`. Remove this paragraph when it is corrected.
 
 ### Pihole
 
@@ -475,6 +511,8 @@ See [Upgrade mariadb](#upgrade-mariadb).
 
 ### cronjobs
 cronjobs must run contained in installation folder.
+
+`disk_scripts/check_disk.py` sends a mail every week with the state of the disks and the available [docker updates](#check-for-updates). It reads the Gmail app password from `env_files/check_disk.env` (`SMTP_PASSWORD=...`, not in git).
 
 ### fstab
 fstab entries must be added to the fstab file on the host to mount the drives correctly.
