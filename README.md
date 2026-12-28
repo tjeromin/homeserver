@@ -44,10 +44,12 @@ zappi -> myenergi cloud -> ioBroker script -+-> smarthome          (live, every 
   | `smarthome` | `chargerMode` | 1 Fast, 2 Eco, 3 Eco+, 4 Stopped |
   | `smarthome` | `chargerPlugState` | 0 disconnected, 1 connected, 2 waiting for the car, 3 ready, 4 charging, 9 fault |
   | `smarthome-history` | `chargingPower`, tag `device=zappi` | mean W of the 15 minutes before the timestamp, kWh = W * 0.00025 |
+  | `smarthome-history` | `chargedkWh15min`, tag `device=zappi` | kWh charged in the 15 minutes before the timestamp. Not a meter reading: use `sum()`, not `spread()` or `difference()`. Used by the dashboards, will replace `chargingPower` in this bucket ([plan](plans/zappi-energy-history.md)) |
+  | `smarthome-history` | `chargedkWhEstimated`, tag `device=zappi` | part of `chargedkWh15min` that is estimated because the cloud had no data, 0 = measured. Already included, don't add it |
 
 * **Login**: serial number of the hub and API key are in `env_files/myenergi.env` (`MYENERGI_HUB_SERIAL`, `MYENERGI_API_KEY`, not in git and not in the nightly backup). If the key is lost, create a new one at [myaccount.myenergi.com](https://myaccount.myenergi.com/) -> "myenergi products" -> "Advanced". A changed file only takes effect when the container is recreated (`docker compose up -d iobroker`).
 * **Gaps**: if the cloud can't be reached or its live values are older than 5 minutes, nothing is written (a gap instead of a false 0). The script logs an error once, and once when it works again. The 15-min values of the current day are filled in afterwards, after a restart of the script those of the last 3 days.
-* **Accuracy**: the cloud often has no data for some minutes. The mean of the existing minutes is used then. If all 15 minutes are missing, there is no value, and the energy of the car is counted as house.
+* **Accuracy**: the cloud often has no data for some minutes. The mean of the existing minutes is used then. For gaps of 5 minutes or more, the script takes the energy from the session counter `chargeSessionkWh` (stored since 2026-12-28) before and after the gap. If there is no counter value and all 15 minutes are missing, there is no value, and the energy of the car is counted as house. For the gaps before 2026-12-28 the energy was estimated once from the smart meter (81 windows, 62.7 kWh).
 * **The API is unofficial**, myenergi can change it at any time ([documentation of the community](https://github.com/twonk/MyEnergi-App-Api)). The rows of `cgi-jday` are in UTC and belong to the minute before their time.
 * **Change the script**: in ioBroker (port 8081) -> Scripts, then update the copy in git. Never commit the token.
 
@@ -204,6 +206,7 @@ rm -rf /home/pavillon/upgrade_2026-12-28_iobroker-v11   # no rollback to v9 afte
 docker rmi buanet/iobroker:latest-v9
 rm -rf /home/pavillon/upgrade_2026-12-28_iobroker-adapters   # state before the remaining adapter updates (step 3)
 rm -rf /home/pavillon/upgrade_2026-12-28_iobroker-zappi   # state before the zappi script, also contains the old dashboards
+rm -rf /home/pavillon/upgrade_2026-12-28_zappi-energy   # only after plans/zappi-energy-history.md is finished; contains the InfluxDB token
 ```
 
 ### Rollback
@@ -585,7 +588,7 @@ The row "EV Wallbox" shows the charging power, the car energy of today, the hous
 * **Buttons**: "Zeitraum" sets the period and a matching interval, "Intervall" only changes the interval. They are links in two text panels and contain the uid of the dashboard, so adapt them if it is copied.
 * **One query for all charts**: the panel "Verbrauch" loads the values per interval, the other charts and the table reuse its result (data source `-- Dashboard --`). The tile "Verbrauch brutto" does the same for the totals. Don't delete these two panels.
 * **Calculation**: energy is the difference of the meter readings (`importedkWh`, `exportedkWh`, `totalProducedkWh`), only the carport ("Balkon") is calculated from its power. The values in `smarthome-history` belong to the 15 minutes before their timestamp, therefore the windows are shifted by 15 minutes.
-* **Car**: house = total consumption - car. The solar share is an estimate from the 15-min values: the house uses the solar power first, so grid share of the car = min(car, grid import). The cost only contains the grid share, solar power counts as 0 €. Periods without zappi values count as 0.
+* **Car**: house = total consumption - car. The car energy is `chargedkWh15min`, including the estimated values for gaps. The solar share is an estimate from the 15-min values: the house uses the solar power first, so grid share of the car = min(car, grid import). The cost only contains the grid share, solar power counts as 0 €. Periods without zappi values count as 0.
 * **Measurement gaps**: the energy of a gap is counted in the interval in which the measurement continues, so single days can be too high or even negative. Months and years are hardly affected.
 
 ### influxdb

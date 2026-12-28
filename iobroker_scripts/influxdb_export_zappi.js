@@ -15,6 +15,7 @@ const director = 'director.myenergi.net';
 const maxAgeMinutes = 5; // older live values are not written
 const minute = 60 * 1000;
 const windowLength = 15 * minute;
+const minGap = 5; // from this number of missing minutes on, the session counter is used instead of the mean
 
 const plugStates = { A: 0, B1: 1, B2: 2, C1: 3, C2: 4, F: 9 };
 const energyFields = ['h1d', 'h2d', 'h3d', 'h1b', 'h2b', 'h3b']; // joules per minute, missing when 0
@@ -118,28 +119,114 @@ async function exportLive() {
     await write(liveBucket, [`${measurement} ${Object.entries(fields).map(([key, value]) => `${key}=${value}`).join(',')}`], 's');
 }
 
-// ---------- 15-min mean values ----------
+// ---------- 15-min values ----------
 
-// A row belongs to the minute BEFORE its time (checked with the powermeter), so a window has the rows (start, end].
-// Single rows are often missing. The mean of the existing rows is much closer to the powermeter than counting them as 0.
-// The first row of a day (0:00) belongs to the last window of the day before, which is incomplete here if that day
-// wasn't read. So windows that end at or before "from" (start of the first day) are left out.
-function windowMeans(rows, from) {
-    const windows = {};
-    let lastRow = 0;
+// Reads the session counter (chargeSessionkWh) and returns [time, kWh], without the resets at a new session
+async function readCounter(from) {
+    const query = `from(bucket: "${liveBucket}") |> range(start: ${new Date(from - 60 * minute).toISOString()}) ` +
+        `|> filter(fn: (r) => r._measurement == "${measurement}" and r._field == "chargeSessionkWh") |> keep(columns: ["_time", "_value"])`;
+    let data;
+    try {
+        ({ data } = await axios.post(`${influx.url}/api/v2/query?org=${influx.org}`, query, {
+            timeout: 20000,
+            headers: { 'Content-Type': 'application/vnd.flux', 'Accept': 'application/csv', 'Authorization': `Token ${token}` },
+        }));
+    } catch (err) {
+        throw new Error(`InfluxDB: ${err.message}`);
+    }
+    const readings = String(data).split('\n').map(line => line.trim().split(','))
+        .filter(columns => columns.length === 5 && columns[3] !== '_time')
+        .map(columns => [Date.parse(columns[3]), Number(columns[4])])
+        .sort((a, b) => a[0] - b[0]);
+    let sum = 0;
+    return readings.map(([time, value], i) => {
+        const last = i ? readings[i - 1][1] : value;
+        sum += value < last ? value : value - last;
+        return [time, sum];
+    });
+}
+
+// Rows of the API as { time: joules }. A row belongs to the minute BEFORE its time (checked with the powermeter).
+function rowsToMinutes(rows) {
+    const minutes = {};
     for (const row of rows) {
         const time = Date.UTC(row.yr, row.mon - 1, row.dom, row.hr || 0, row.min || 0); // hr and min are missing when 0
-        const end = Math.ceil(time / windowLength) * windowLength;
-        const joules = energyFields.reduce((sum, key) => sum + (row[key] || 0), 0);
-        windows[end] = windows[end] || {};
-        windows[end][time] = joules; // the first minute of a day is also in the day before
-        lastRow = Math.max(lastRow, time);
+        minutes[time] = energyFields.reduce((sum, key) => sum + (row[key] || 0), 0); // missing when 0
     }
+    return minutes;
+}
+
+// Returns the gaps as [first, last] missing minute
+function findGaps(minutes, from) {
+    const lastRow = Math.max(...Object.keys(minutes).map(Number));
+    const gaps = [];
+    let first = 0;
+    for (let time = from + minute; time <= lastRow; time += minute) {
+        if (!(time in minutes)) {
+            first = first || time;
+        } else if (first) {
+            if ((time - first) / minute >= minGap) {
+                gaps.push([first, time - minute]);
+            }
+            first = 0;
+        }
+    }
+    return gaps;
+}
+
+// Fills the gaps: energy = difference of the session counter - minutes that are known. Returns { time: joules }.
+// A gap stays open if there is no counter value before or after it.
+function fillGaps(minutes, gaps, counter) {
+    const filled = {};
+    for (const [first, last] of gaps) {
+        const before = counter.filter(([time]) => time < first).pop();
+        const after = counter.find(([time]) => time >= last);
+        if (!before || !after) {
+            continue;
+        }
+        let joules = (after[1] - before[1]) * 3.6e6;
+        for (let time = Math.floor(before[0] / minute + 1) * minute; time <= after[0]; time += minute) {
+            joules -= minutes[time] || 0;
+        }
+        joules = Math.max(joules, 0);
+        // Distribution within the gap like the counter, or evenly if it has no values there
+        const at = time => {
+            const next = counter.findIndex(reading => reading[0] >= time);
+            if (next < 1) {
+                return counter[next < 0 ? counter.length - 1 : 0][1];
+            }
+            const [[t0, v0], [t1, v1]] = [counter[next - 1], counter[next]];
+            return v0 + (v1 - v0) * (time - t0) / (t1 - t0);
+        };
+        const total = at(last) - at(first - minute);
+        const count = (last - first) / minute + 1;
+        for (let time = first; time <= last; time += minute) {
+            filled[time] = joules * (total > 0 ? (at(time) - at(time - minute)) / total : 1 / count);
+        }
+    }
+    return filled;
+}
+
+// A window has the minutes (start, end]. Single minutes are often missing. The mean of the existing ones is much closer
+// to the powermeter than counting them as 0. The first row of a day (0:00) belongs to the last window of the day before,
+// which is incomplete here if that day wasn't read. So windows that end at or before "from" (start of the first day) are left out.
+// Returns [end of the window, mean power in W, energy in kWh, part of the energy that comes from filled gaps in kWh]
+function windowValues(minutes, filled, from) {
+    const lastRow = Math.max(...Object.keys(minutes).map(Number));
+    const windows = {};
+    for (const [time, joules] of Object.entries({ ...filled, ...minutes })) {
+        const end = Math.ceil(time / windowLength) * windowLength;
+        const window = windows[end] = windows[end] || { count: 0, joules: 0, filled: 0 };
+        window.count++;
+        window.joules += joules;
+        window.filled += time in minutes ? 0 : joules;
+    }
+    const kWh = watt => Number((watt * windowLength / 3.6e9).toFixed(6)); // W * ms -> kWh
     return Object.entries(windows)
         .filter(([end]) => Number(end) > from && Number(end) <= lastRow) // only complete windows
-        .map(([end, minutes]) => {
-            const joules = Object.values(minutes);
-            return [Number(end), joules.reduce((sum, value) => sum + value, 0) / (joules.length * 60)];
+        .map(([end, window]) => {
+            const watt = window.joules / (window.count * 60);
+            return [Number(end), watt, kWh(watt), kWh(window.filled / (window.count * 60))];
         });
 }
 
@@ -161,7 +248,12 @@ async function exportHistory() {
         }
         rows = rows.concat(dayRows);
     }
-    const lines = windowMeans(rows, from).map(([time, watt]) => `${measurement},device=zappi chargingPower=${watt} ${time / 1000}`);
+    const minutes = rowsToMinutes(rows);
+    const gaps = findGaps(minutes, from);
+    const filled = gaps.length ? fillGaps(minutes, gaps, await readCounter(from)) : {};
+    // The estimated part is always written, so that it becomes 0 if the cloud delivers the missing rows later
+    const lines = windowValues(minutes, filled, from).map(([time, watt, kWh, estimated]) =>
+        `${measurement},device=zappi chargingPower=${watt},chargedkWh15min=${kWh},chargedkWhEstimated=${estimated} ${time / 1000}`);
     if (lines.length) {
         await write(historyBucket, lines, 's');
     }
