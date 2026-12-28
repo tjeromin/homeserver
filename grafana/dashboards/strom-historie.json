@@ -134,7 +134,7 @@
             "type": "influxdb",
             "uid": "b303d37b-c95d-43d9-aece-e9ea007c523a"
           },
-          "query": "import \"date\"\nimport \"timezone\"\n\noption location = timezone.location(name: \"Europe/Berlin\")\n\nstart = date.truncate(t: v.timeRangeStart, unit: 1d)\n\n// Die Werte in smarthome-history gelten fuer die 15 Minuten VOR dem Zeitstempel\ndata = (begin) => from(bucket: \"smarthome-history\")\n  |> range(start: begin, stop: date.add(d: 15m, to: v.timeRangeStop))\n  |> filter(fn: (r) => r._measurement == \"power\")\n\n// Zaehlerstaende; der zweite Filter entfernt fehlerhafte Werte des Wechselrichters\nenergy = data(begin: start)\n  |> filter(fn: (r) => r._field == \"importedkWh\" or r._field == \"exportedkWh\" or r._field == \"totalProducedkWh\")\n  |> filter(fn: (r) => r._value > 0.0 and r._value < 1000000.0)\n  |> spread()\n  |> keep(columns: [\"_field\", \"_value\"])\n\n// Leistung in W (15-min-Mittel) -> kWh\ncarport = data(begin: date.add(d: 1m, to: start))\n  |> filter(fn: (r) => r._field == \"producedPower\" and r.location == \"carport\")\n  |> sum()\n  |> map(fn: (r) => ({_field: \"carport\", _value: r._value * 0.00025}))\n\nunion(tables: [energy, carport])\n  |> group()\n  |> map(fn: (r) => ({r with key: \"total\"}))\n  |> pivot(rowKey: [\"key\"], columnKey: [\"_field\"], valueColumn: \"_value\")\n  |> map(fn: (r) => ({r with produced: r.totalProducedkWh + r.carport}))\n  |> map(fn: (r) => ({r with selfUsed: r.produced - r.exportedkWh, consumption: r.importedkWh + r.produced - r.exportedkWh}))\n  |> map(fn: (r) => ({\n      consumption: r.consumption,\n      produced: r.produced,\n      selfUsed: r.selfUsed,\n      imported: r.importedkWh,\n      exported: r.exportedkWh,\n      autarky: if r.consumption > 0.0 then r.selfUsed / r.consumption else 0.0,\n      saved: r.selfUsed * float(v: ${strompreis}),\n      sold: r.exportedkWh * float(v: ${verguetung}),\n    }))\n",
+          "query": "import \"date\"\nimport \"timezone\"\n\noption location = timezone.location(name: \"Europe/Berlin\")\n\nstart = date.truncate(t: v.timeRangeStart, unit: 1d)\n\n// Die Werte in smarthome-history gelten fuer die 15 Minuten VOR dem Zeitstempel\ndata = (begin) => from(bucket: \"smarthome-history\")\n  |> range(start: begin, stop: date.add(d: 15m, to: v.timeRangeStop))\n  |> filter(fn: (r) => r._measurement == \"power\")\n\n// Zaehlerstaende; der zweite Filter entfernt fehlerhafte Werte des Wechselrichters\nenergy = data(begin: start)\n  |> filter(fn: (r) => r._field == \"importedkWh\" or r._field == \"exportedkWh\" or r._field == \"totalProducedkWh\")\n  |> filter(fn: (r) => r._value > 0.0 and r._value < 1000000.0)\n  |> spread()\n  |> keep(columns: [\"_field\", \"_value\"])\n\n// Leistung in W (15-min-Mittel) -> kWh\ncarport = data(begin: date.add(d: 1m, to: start))\n  |> filter(fn: (r) => r._field == \"producedPower\" and r.location == \"carport\")\n  |> sum()\n  |> map(fn: (r) => ({_field: \"carport\", _value: r._value * 0.00025}))\n\n// Auto: Leistung in W (15-min-Mittel). Schaetzung: das Haus nutzt den Solarstrom zuerst,\n// Netzanteil des Autos = min(Auto, Import)\ncarPower = data(begin: date.add(d: 1m, to: start))\n  |> filter(fn: (r) => (r._field == \"chargingPower\" and r.device == \"zappi\") or (r._field == \"power\" and r.device == \"smartmeter\"))\n  |> keep(columns: [\"_time\", \"_field\", \"_value\"])\n  |> group()\n  |> pivot(rowKey: [\"_time\"], columnKey: [\"_field\"], valueColumn: \"_value\")\n  |> filter(fn: (r) => exists r.chargingPower and r.chargingPower > 0.0)\n  |> map(fn: (r) => ({r with grid: if not exists r.power or r.power > r.chargingPower then r.chargingPower else if r.power > 0.0 then r.power else 0.0}))\n\ncar = carPower |> sum(column: \"chargingPower\") |> map(fn: (r) => ({_field: \"car\", _value: r.chargingPower * 0.00025}))\ncarGrid = carPower |> sum(column: \"grid\") |> map(fn: (r) => ({_field: \"carGrid\", _value: r.grid * 0.00025}))\n\nunion(tables: [energy, carport, car, carGrid])\n  |> group()\n  |> map(fn: (r) => ({r with key: \"total\"}))\n  |> pivot(rowKey: [\"key\"], columnKey: [\"_field\"], valueColumn: \"_value\")\n  // Zeitraeume ohne Auto zaehlen als 0\n  |> map(fn: (r) => ({r with car: if exists r.car then r.car else 0.0, carGrid: if exists r.carGrid then r.carGrid else 0.0}))\n  |> map(fn: (r) => ({r with produced: r.totalProducedkWh + r.carport}))\n  |> map(fn: (r) => ({r with selfUsed: r.produced - r.exportedkWh, consumption: r.importedkWh + r.produced - r.exportedkWh}))\n  |> map(fn: (r) => ({\n      consumption: r.consumption,\n      produced: r.produced,\n      selfUsed: r.selfUsed,\n      imported: r.importedkWh,\n      exported: r.exportedkWh,\n      autarky: if r.consumption > 0.0 then r.selfUsed / r.consumption else 0.0,\n      saved: r.selfUsed * float(v: ${strompreis}),\n      sold: r.exportedkWh * float(v: ${verguetung}),\n      house: r.consumption - r.car,\n      car: r.car,\n      carSolar: if r.car > 0.0 then (r.car - r.carGrid) / r.car else 0.0,\n      carCost: r.carGrid * float(v: ${strompreis}),\n    }))\n",
           "refId": "A"
         }
       ],
@@ -802,12 +802,392 @@
       "type": "stat"
     },
     {
+      "datasource": {
+        "type": "datasource",
+        "uid": "-- Dashboard --"
+      },
+      "description": "Verbrauch brutto - Auto",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "fixedColor": "text",
+            "mode": "fixed"
+          },
+          "decimals": 1,
+          "unit": "kwatth"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "house"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Haus ohne Auto"
+              },
+              {
+                "id": "unit",
+                "value": "kwatth"
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 3,
+        "w": 6,
+        "x": 0,
+        "y": 8
+      },
+      "id": 50,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "text": {
+          "titleSize": 12,
+          "valueSize": 22
+        },
+        "textMode": "value_and_name",
+        "wideLayout": true
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "datasource",
+            "uid": "-- Dashboard --"
+          },
+          "panelId": 24,
+          "refId": "A"
+        }
+      ],
+      "title": "",
+      "transformations": [
+        {
+          "id": "filterFieldsByName",
+          "options": {
+            "include": {
+              "names": [
+                "house"
+              ]
+            }
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {},
+            "indexByName": {
+              "house": 0
+            },
+            "renameByName": {}
+          }
+        }
+      ],
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "datasource",
+        "uid": "-- Dashboard --"
+      },
+      "description": "Energie der Wallbox (zappi), im Verbrauch brutto enthalten",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "fixedColor": "text",
+            "mode": "fixed"
+          },
+          "decimals": 1,
+          "unit": "kwatth"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "car"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Auto geladen"
+              },
+              {
+                "id": "unit",
+                "value": "kwatth"
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 3,
+        "w": 6,
+        "x": 6,
+        "y": 8
+      },
+      "id": 51,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "text": {
+          "titleSize": 12,
+          "valueSize": 22
+        },
+        "textMode": "value_and_name",
+        "wideLayout": true
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "datasource",
+            "uid": "-- Dashboard --"
+          },
+          "panelId": 24,
+          "refId": "A"
+        }
+      ],
+      "title": "",
+      "transformations": [
+        {
+          "id": "filterFieldsByName",
+          "options": {
+            "include": {
+              "names": [
+                "car"
+              ]
+            }
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {},
+            "indexByName": {
+              "car": 0
+            },
+            "renameByName": {}
+          }
+        }
+      ],
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "datasource",
+        "uid": "-- Dashboard --"
+      },
+      "description": "Netzanteil des Autos * Strompreis. Solarstrom ist mit 0 € gerechnet.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "fixedColor": "text",
+            "mode": "fixed"
+          },
+          "decimals": 2,
+          "unit": "kwatth"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "carCost"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Stromkosten Auto"
+              },
+              {
+                "id": "unit",
+                "value": "suffix: €"
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 3,
+        "w": 6,
+        "x": 12,
+        "y": 8
+      },
+      "id": 52,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "text": {
+          "titleSize": 12,
+          "valueSize": 22
+        },
+        "textMode": "value_and_name",
+        "wideLayout": true
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "datasource",
+            "uid": "-- Dashboard --"
+          },
+          "panelId": 24,
+          "refId": "A"
+        }
+      ],
+      "title": "",
+      "transformations": [
+        {
+          "id": "filterFieldsByName",
+          "options": {
+            "include": {
+              "names": [
+                "carCost"
+              ]
+            }
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {},
+            "indexByName": {
+              "carCost": 0
+            },
+            "renameByName": {}
+          }
+        }
+      ],
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "datasource",
+        "uid": "-- Dashboard --"
+      },
+      "description": "Schätzung aus 15-min-Werten: das Haus nutzt den Solarstrom zuerst",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "fixedColor": "text",
+            "mode": "fixed"
+          },
+          "decimals": 1,
+          "unit": "kwatth"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "carSolar"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Solaranteil Auto"
+              },
+              {
+                "id": "unit",
+                "value": "percentunit"
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 3,
+        "w": 6,
+        "x": 18,
+        "y": 8
+      },
+      "id": 53,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "text": {
+          "titleSize": 12,
+          "valueSize": 22
+        },
+        "textMode": "value_and_name",
+        "wideLayout": true
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "datasource",
+            "uid": "-- Dashboard --"
+          },
+          "panelId": 24,
+          "refId": "A"
+        }
+      ],
+      "title": "",
+      "transformations": [
+        {
+          "id": "filterFieldsByName",
+          "options": {
+            "include": {
+              "names": [
+                "carSolar"
+              ]
+            }
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {},
+            "indexByName": {
+              "carSolar": 0
+            },
+            "renameByName": {}
+          }
+        }
+      ],
+      "type": "stat"
+    },
+    {
       "collapsed": false,
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 8
+        "y": 11
       },
       "id": 21,
       "panels": [],
@@ -894,9 +1274,9 @@
       },
       "gridPos": {
         "h": 10,
-        "w": 12,
+        "w": 8,
         "x": 0,
-        "y": 9
+        "y": 12
       },
       "id": 1,
       "options": {
@@ -927,7 +1307,7 @@
             "type": "influxdb",
             "uid": "b303d37b-c95d-43d9-aece-e9ea007c523a"
           },
-          "query": "import \"date\"\nimport \"timezone\"\n\noption location = timezone.location(name: \"Europe/Berlin\")\n\n// Stundenwerte nur bis 3 Monate, darueber Tageswerte (sonst zu viele Balken)\nhours = (int(v: v.timeRangeStop) - int(v: v.timeRangeStart)) / 3600000000000\ninterval = if \"${aggregationPeriod}\" == \"1h\" and hours > 93 * 24 then \"1d\" else \"${aggregationPeriod}\"\nevery = duration(v: interval)\n\n// Die Werte in smarthome-history gelten fuer die 15 Minuten VOR dem Zeitstempel,\n// deshalb sind alle Fenster um 15 min verschoben. Wochen beginnen am Montag\n// (Flux richtet 1w sonst am Donnerstag aus).\noffset = if interval == \"1w\" then -2d23h45m else 15m\nstart = if interval == \"1w\"\n    then date.sub(d: 3d, from: date.truncate(t: date.add(d: 3d, to: v.timeRangeStart), unit: 1w))\n    else date.truncate(t: v.timeRangeStart, unit: every)\n\n// Funktionen statt Variablen, damit InfluxDB jeden Zweig direkt beim Lesen filtert (viel schneller)\ndata = () => from(bucket: \"smarthome-history\")\n  |> range(start: start, stop: date.add(d: 15m, to: v.timeRangeStop))\n  |> filter(fn: (r) => r._measurement == \"power\")\n\n// Zaehlerstaende; der zweite Filter entfernt fehlerhafte Werte des Wechselrichters\ncounters = () => data()\n  |> filter(fn: (r) => r._field == \"importedkWh\" or r._field == \"exportedkWh\" or r._field == \"totalProducedkWh\")\n  |> filter(fn: (r) => r._value > 0.0 and r._value < 1000000.0)\n\n// Startwert fuer die erste Differenz\nfirst = counters()\n  |> first()\n  |> map(fn: (r) => ({_time: date.sub(d: 1d, from: start), _field: r._field, _value: r._value}))\n\nlast = counters()\n  |> aggregateWindow(every: every, offset: offset, fn: last, timeSrc: \"_start\", createEmpty: false)\n  |> keep(columns: [\"_time\", \"_field\", \"_value\"])\n\nenergy = union(tables: [first, last])\n  |> group(columns: [\"_field\"])\n  |> sort(columns: [\"_time\"])\n  |> difference(nonNegative: true)\n\n// Leistung in W (15-min-Mittel) -> kWh\npower = data()\n  |> filter(fn: (r) => r._field == \"producedPower\" and (r.location == \"roof-west\" or r.location == \"roof-east\" or r.location == \"carport\"))\n  |> aggregateWindow(every: every, offset: offset, fn: sum, timeSrc: \"_start\", createEmpty: false)\n  |> map(fn: (r) => ({_time: r._time, _field: r.location, _value: r._value * 0.00025}))\n\n// Beschriftung der Balken\npad = (n) => if n < 10 then \"0\" + string(v: n) else string(v: n)\nweekday = [\"So\", \"Mo\", \"Di\", \"Mi\", \"Do\", \"Fr\", \"Sa\"]\nmonth = [\"Jan\", \"Feb\", \"Mär\", \"Apr\", \"Mai\", \"Jun\", \"Jul\", \"Aug\", \"Sep\", \"Okt\", \"Nov\", \"Dez\"]\nday = (t) => pad(n: date.monthDay(t: t)) + \".\" + pad(n: date.month(t: t)) + \".\"\nlabel = (t) => if interval == \"1h\" then day(t: t) + \" \" + pad(n: date.hour(t: t)) + \":00\"\n    else if interval == \"1d\" then weekday[date.weekDay(t: t)] + \" \" + day(t: t) + string(v: date.year(t: t) % 100)\n    else if interval == \"1w\" then \"ab \" + day(t: t) + string(v: date.year(t: t) % 100)\n    else if interval == \"1mo\" then month[date.month(t: t) - 1] + \" \" + string(v: date.year(t: t))\n    else string(v: date.year(t: t))\n\nunion(tables: [energy, power])\n  |> group()\n  |> filter(fn: (r) => r._time > start)\n  |> timeShift(duration: -15m, columns: [\"_time\"])\n  |> pivot(rowKey: [\"_time\"], columnKey: [\"_field\"], valueColumn: \"_value\")\n  |> sort(columns: [\"_time\"])\n  |> map(fn: (r) => ({r with produced: r.totalProducedkWh + r.carport}))\n  |> map(fn: (r) => ({r with selfUsed: r.produced - r.exportedkWh, consumption: r.importedkWh + r.produced - r.exportedkWh}))\n  |> map(fn: (r) => ({\n      _time: r._time,\n      label: label(t: r._time),\n      consumption: r.consumption,\n      produced: r.produced,\n      selfUsed: r.selfUsed,\n      imported: r.importedkWh,\n      exported: r.exportedkWh,\n      autarky: if r.consumption > 0.0 then r.selfUsed / r.consumption else 0.0,\n      west: r[\"roof-west\"],\n      east: r[\"roof-east\"],\n      balkon: r.carport,\n      saved: r.selfUsed * float(v: ${strompreis}),\n      sold: r.exportedkWh * float(v: ${verguetung}),\n    }))\n",
+          "query": "import \"date\"\nimport \"timezone\"\n\noption location = timezone.location(name: \"Europe/Berlin\")\n\n// Stundenwerte nur bis 3 Monate, darueber Tageswerte (sonst zu viele Balken)\nhours = (int(v: v.timeRangeStop) - int(v: v.timeRangeStart)) / 3600000000000\ninterval = if \"${aggregationPeriod}\" == \"1h\" and hours > 93 * 24 then \"1d\" else \"${aggregationPeriod}\"\nevery = duration(v: interval)\n\n// Die Werte in smarthome-history gelten fuer die 15 Minuten VOR dem Zeitstempel,\n// deshalb sind alle Fenster um 15 min verschoben. Wochen beginnen am Montag\n// (Flux richtet 1w sonst am Donnerstag aus).\noffset = if interval == \"1w\" then -2d23h45m else 15m\nstart = if interval == \"1w\"\n    then date.sub(d: 3d, from: date.truncate(t: date.add(d: 3d, to: v.timeRangeStart), unit: 1w))\n    else date.truncate(t: v.timeRangeStart, unit: every)\n\n// Funktionen statt Variablen, damit InfluxDB jeden Zweig direkt beim Lesen filtert (viel schneller)\ndata = () => from(bucket: \"smarthome-history\")\n  |> range(start: start, stop: date.add(d: 15m, to: v.timeRangeStop))\n  |> filter(fn: (r) => r._measurement == \"power\")\n\n// Zaehlerstaende; der zweite Filter entfernt fehlerhafte Werte des Wechselrichters\ncounters = () => data()\n  |> filter(fn: (r) => r._field == \"importedkWh\" or r._field == \"exportedkWh\" or r._field == \"totalProducedkWh\")\n  |> filter(fn: (r) => r._value > 0.0 and r._value < 1000000.0)\n\n// Startwert fuer die erste Differenz\nfirst = counters()\n  |> first()\n  |> map(fn: (r) => ({_time: date.sub(d: 1d, from: start), _field: r._field, _value: r._value}))\n\nlast = counters()\n  |> aggregateWindow(every: every, offset: offset, fn: last, timeSrc: \"_start\", createEmpty: false)\n  |> keep(columns: [\"_time\", \"_field\", \"_value\"])\n\nenergy = union(tables: [first, last])\n  |> group(columns: [\"_field\"])\n  |> sort(columns: [\"_time\"])\n  |> difference(nonNegative: true)\n\n// Leistung in W (15-min-Mittel) -> kWh\npower = data()\n  |> filter(fn: (r) => r._field == \"producedPower\" and (r.location == \"roof-west\" or r.location == \"roof-east\" or r.location == \"carport\"))\n  |> aggregateWindow(every: every, offset: offset, fn: sum, timeSrc: \"_start\", createEmpty: false)\n  |> map(fn: (r) => ({_time: r._time, _field: r.location, _value: r._value * 0.00025}))\n\n// Auto: Leistung in W (15-min-Mittel). Schaetzung: das Haus nutzt den Solarstrom zuerst,\n// Netzanteil des Autos = min(Auto, Import)\ncarPower = data()\n  |> filter(fn: (r) => (r._field == \"chargingPower\" and r.device == \"zappi\") or (r._field == \"power\" and r.device == \"smartmeter\"))\n  |> keep(columns: [\"_time\", \"_field\", \"_value\"])\n  |> group()\n  |> pivot(rowKey: [\"_time\"], columnKey: [\"_field\"], valueColumn: \"_value\")\n  |> filter(fn: (r) => exists r.chargingPower and r.chargingPower > 0.0)\n  |> map(fn: (r) => ({r with grid: if not exists r.power or r.power > r.chargingPower then r.chargingPower else if r.power > 0.0 then r.power else 0.0}))\n\ncarSum = (column) => carPower\n  |> aggregateWindow(every: every, offset: offset, fn: sum, column: column, timeSrc: \"_start\", createEmpty: false)\n\ncar = carSum(column: \"chargingPower\") |> map(fn: (r) => ({_time: r._time, _field: \"car\", _value: r.chargingPower * 0.00025}))\ncarGrid = carSum(column: \"grid\") |> map(fn: (r) => ({_time: r._time, _field: \"carGrid\", _value: r.grid * 0.00025}))\n\n// Beschriftung der Balken\npad = (n) => if n < 10 then \"0\" + string(v: n) else string(v: n)\nweekday = [\"So\", \"Mo\", \"Di\", \"Mi\", \"Do\", \"Fr\", \"Sa\"]\nmonth = [\"Jan\", \"Feb\", \"Mär\", \"Apr\", \"Mai\", \"Jun\", \"Jul\", \"Aug\", \"Sep\", \"Okt\", \"Nov\", \"Dez\"]\nday = (t) => pad(n: date.monthDay(t: t)) + \".\" + pad(n: date.month(t: t)) + \".\"\nlabel = (t) => if interval == \"1h\" then day(t: t) + \" \" + pad(n: date.hour(t: t)) + \":00\"\n    else if interval == \"1d\" then weekday[date.weekDay(t: t)] + \" \" + day(t: t) + string(v: date.year(t: t) % 100)\n    else if interval == \"1w\" then \"ab \" + day(t: t) + string(v: date.year(t: t) % 100)\n    else if interval == \"1mo\" then month[date.month(t: t) - 1] + \" \" + string(v: date.year(t: t))\n    else string(v: date.year(t: t))\n\nunion(tables: [energy, power, car, carGrid])\n  |> group()\n  |> filter(fn: (r) => r._time > start)\n  |> timeShift(duration: -15m, columns: [\"_time\"])\n  |> pivot(rowKey: [\"_time\"], columnKey: [\"_field\"], valueColumn: \"_value\")\n  |> sort(columns: [\"_time\"])\n  // Zeitraeume ohne Auto zaehlen als 0\n  |> map(fn: (r) => ({r with car: if exists r.car then r.car else 0.0, carGrid: if exists r.carGrid then r.carGrid else 0.0}))\n  |> map(fn: (r) => ({r with produced: r.totalProducedkWh + r.carport}))\n  |> map(fn: (r) => ({r with selfUsed: r.produced - r.exportedkWh, consumption: r.importedkWh + r.produced - r.exportedkWh}))\n  |> map(fn: (r) => ({\n      _time: r._time,\n      label: label(t: r._time),\n      consumption: r.consumption,\n      produced: r.produced,\n      selfUsed: r.selfUsed,\n      imported: r.importedkWh,\n      exported: r.exportedkWh,\n      autarky: if r.consumption > 0.0 then r.selfUsed / r.consumption else 0.0,\n      west: r[\"roof-west\"],\n      east: r[\"roof-east\"],\n      balkon: r.carport,\n      saved: r.selfUsed * float(v: ${strompreis}),\n      sold: r.exportedkWh * float(v: ${verguetung}),\n      house: r.consumption - r.car,\n      car: r.car,\n      carSolar: if r.car > 0.0 then (r.car - r.carGrid) / r.car else 0.0,\n      carCost: r.carGrid * float(v: ${strompreis}),\n    }))\n",
           "refId": "A"
         }
       ],
@@ -953,6 +1333,152 @@
               "imported": 2,
               "label": 0,
               "selfUsed": 1
+            },
+            "renameByName": {}
+          }
+        }
+      ],
+      "type": "barchart"
+    },
+    {
+      "datasource": {
+        "type": "datasource",
+        "uid": "-- Dashboard --"
+      },
+      "description": "Höhe des Balkens = Verbrauch brutto = Haus + Auto",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "axisSoftMin": 0,
+            "fillOpacity": 85,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "lineWidth": 0
+          },
+          "unit": "kwatth"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "label"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Intervall"
+              },
+              {
+                "id": "unit",
+                "value": "string"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "house"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Haus"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "#5f8f2f",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "car"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Auto"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "#b45fd0",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 8,
+        "x": 8,
+        "y": 12
+      },
+      "id": 54,
+      "options": {
+        "barRadius": 0,
+        "barWidth": 0.8,
+        "fullHighlight": false,
+        "groupWidth": 0.8,
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "orientation": "vertical",
+        "showValue": "never",
+        "stacking": "normal",
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        },
+        "xField": "label",
+        "xTickLabelRotation": 0,
+        "xTickLabelSpacing": 100
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "datasource",
+            "uid": "-- Dashboard --"
+          },
+          "panelId": 1,
+          "refId": "A"
+        }
+      ],
+      "title": "Verbrauch: Haus und Auto",
+      "transformations": [
+        {
+          "id": "filterFieldsByName",
+          "options": {
+            "include": {
+              "names": [
+                "label",
+                "house",
+                "car"
+              ]
+            }
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {},
+            "indexByName": {
+              "car": 2,
+              "house": 1,
+              "label": 0
             },
             "renameByName": {}
           }
@@ -1040,9 +1566,9 @@
       },
       "gridPos": {
         "h": 10,
-        "w": 12,
-        "x": 12,
-        "y": 9
+        "w": 8,
+        "x": 16,
+        "y": 12
       },
       "id": 33,
       "options": {
@@ -1207,7 +1733,7 @@
         "h": 9,
         "w": 8,
         "x": 0,
-        "y": 19
+        "y": 22
       },
       "id": 22,
       "options": {
@@ -1363,7 +1889,7 @@
         "h": 9,
         "w": 8,
         "x": 8,
-        "y": 19
+        "y": 22
       },
       "id": 34,
       "options": {
@@ -1496,7 +2022,7 @@
         "h": 9,
         "w": 8,
         "x": 16,
-        "y": 19
+        "y": 22
       },
       "id": 35,
       "options": {
@@ -1564,7 +2090,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 28
+        "y": 31
       },
       "id": 36,
       "panels": [],
@@ -1765,6 +2291,66 @@
                 "value": "suffix: €"
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "house"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Haus"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "car"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Auto"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "carSolar"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Auto Solaranteil"
+              },
+              {
+                "id": "unit",
+                "value": "percentunit"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "carCost"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Auto Kosten"
+              },
+              {
+                "id": "unit",
+                "value": "suffix: €"
+              }
+            ]
           }
         ]
       },
@@ -1772,7 +2358,7 @@
         "h": 10,
         "w": 24,
         "x": 0,
-        "y": 29
+        "y": 32
       },
       "id": 37,
       "options": {
@@ -1810,6 +2396,10 @@
               "names": [
                 "label",
                 "consumption",
+                "house",
+                "car",
+                "carSolar",
+                "carCost",
                 "produced",
                 "selfUsed",
                 "imported",
@@ -1829,18 +2419,22 @@
           "options": {
             "excludeByName": {},
             "indexByName": {
-              "autarky": 6,
-              "balkon": 9,
+              "autarky": 10,
+              "balkon": 13,
+              "car": 3,
+              "carCost": 5,
+              "carSolar": 4,
               "consumption": 1,
-              "east": 8,
-              "exported": 5,
-              "imported": 4,
+              "east": 12,
+              "exported": 9,
+              "house": 2,
+              "imported": 8,
               "label": 0,
-              "produced": 2,
-              "saved": 10,
-              "selfUsed": 3,
-              "sold": 11,
-              "west": 7
+              "produced": 6,
+              "saved": 14,
+              "selfUsed": 7,
+              "sold": 15,
+              "west": 11
             },
             "renameByName": {}
           }
@@ -1854,7 +2448,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 39
+        "y": 42
       },
       "id": 26,
       "panels": [],
@@ -1895,7 +2489,7 @@
         "h": 4,
         "w": 4,
         "x": 0,
-        "y": 40
+        "y": 43
       },
       "id": 25,
       "options": {
@@ -1961,7 +2555,7 @@
         "h": 4,
         "w": 4,
         "x": 4,
-        "y": 40
+        "y": 43
       },
       "id": 27,
       "options": {

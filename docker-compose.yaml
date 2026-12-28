@@ -110,6 +110,8 @@ services:
       - 1882:1882
     volumes:
       - ./iobroker:/opt/iobroker
+    env_file:
+      - ./env_files/myenergi.env
 
   influxdb:
     image: influxdb:2
