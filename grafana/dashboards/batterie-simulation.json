@@ -652,7 +652,7 @@
         "type": "datasource",
         "uid": "-- Dashboard --"
       },
-      "description": "Fehlende Tage: Ausfälle der Messung",
+      "description": "Messzeit in Tagen. Weniger als der gewählte Zeitraum = Ausfälle der Messung; „pro Jahr“ wird nur aus der Zeit mit Daten hochgerechnet.",
       "fieldConfig": {
         "defaults": {
           "decimals": 0,
@@ -715,7 +715,7 @@
         "type": "influxdb",
         "uid": "b303d37b-c95d-43d9-aece-e9ea007c523a"
       },
-      "description": "Oben: Ladung, unten: Entladung",
+      "description": "Oben: Ladung, unten: Entladung. Geladen wird nur so viel, wie das Haus am selben Tag aus dem Netz bezieht (plus Verluste). Darum ist die Ladung an sonnigen Tagen oft kleiner als Überschuss und Kapazität: Dann begrenzt der geringe Netzbezug, im Winter der geringe Überschuss.",
       "fieldConfig": {
         "defaults": {
           "color": {
