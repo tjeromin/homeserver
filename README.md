@@ -547,6 +547,15 @@ example.org { ... }
 * **Accuracy**: the model uses one charge cycle per day. For 2025 and 2026 the savings are 1-2 % lower than in a step-by-step simulation.
 * **Don't query long periods of the bucket `smarthome`** (one value every 10 s): this can use up the memory of the server. Use `smarthome-history` (15 min mean values).
 
+#### Dashboard "Strom Historie"
+
+[grafana/dashboards/strom-historie.json](grafana/dashboards/strom-historie.json) shows consumption, production, import, export, autarky and money per hour, day, week, month or year.
+
+* **Buttons**: "Zeitraum" sets the period and a matching interval, "Intervall" only changes the interval. They are links in two text panels and contain the uid of the dashboard, so adapt them if it is copied.
+* **One query for all charts**: the panel "Verbrauch" loads the values per interval, the other charts and the table reuse its result (data source `-- Dashboard --`). The tile "Verbrauch brutto" does the same for the totals. Don't delete these two panels.
+* **Calculation**: energy is the difference of the meter readings (`importedkWh`, `exportedkWh`, `totalProducedkWh`), only the carport ("Balkon") is calculated from its power. The values in `smarthome-history` belong to the 15 minutes before their timestamp, therefore the windows are shifted by 15 minutes.
+* **Measurement gaps**: the energy of a gap is counted in the interval in which the measurement continues, so single days can be too high or even negative. Months and years are hardly affected.
+
 ### influxdb
 
 #### setup
