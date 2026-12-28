@@ -99,7 +99,7 @@ services:
       - 1.1.1.1
 
   iobroker:
-    image: buanet/iobroker:latest-v9
+    image: buanet/iobroker:latest-v11
     container_name: iobroker
     hostname: iobroker
     restart: always
