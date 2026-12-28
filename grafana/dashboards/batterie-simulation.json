@@ -1,0 +1,1376 @@
+{
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
+  },
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "links": [
+    {
+      "asDropdown": false,
+      "icon": "clock",
+      "includeVars": true,
+      "keepTime": false,
+      "tags": [],
+      "targetBlank": false,
+      "title": "Dieses Jahr",
+      "tooltip": "",
+      "type": "link",
+      "url": "/d/batterie-simulation?from=now/y&to=now"
+    },
+    {
+      "asDropdown": false,
+      "icon": "clock",
+      "includeVars": true,
+      "keepTime": false,
+      "tags": [],
+      "targetBlank": false,
+      "title": "Letztes Jahr",
+      "tooltip": "",
+      "type": "link",
+      "url": "/d/batterie-simulation?from=now-1y/y&to=now-1y/y"
+    },
+    {
+      "asDropdown": false,
+      "icon": "clock",
+      "includeVars": true,
+      "keepTime": false,
+      "tags": [],
+      "targetBlank": false,
+      "title": "Letzte 12 Monate",
+      "tooltip": "",
+      "type": "link",
+      "url": "/d/batterie-simulation?from=now-1y/d&to=now"
+    }
+  ],
+  "panels": [
+    {
+      "description": "",
+      "gridPos": {
+        "h": 4,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "id": 1,
+      "options": {
+        "content": "**Simulation: lohnt sich ein Speicher?** Berechnet aus den echten Zählerwerten (15-Minuten-Mittel), es ist kein Speicher installiert. Die Annahmen oben sind änderbar. Für einen fairen Wert immer ein **ganzes Jahr** wählen (Links oben rechts), sonst sind „pro Jahr“ und „Amortisation“ verzerrt.\n\n*Ersparnis = Entladung × Strompreis − Ladung × Einspeisevergütung − Standby.* Das Modell rechnet mit einem Zyklus pro Tag.",
+        "mode": "markdown"
+      },
+      "type": "text"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "b303d37b-c95d-43d9-aece-e9ea007c523a"
+      },
+      "description": "Kaufpreis geteilt durch Ersparnis pro Jahr",
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 1,
+          "unit": "suffix: Jahre"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 8,
+        "x": 0,
+        "y": 4
+      },
+      "id": 2,
+      "options": {
+        "colorMode": "none",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/^amortisation$/",
+          "values": false
+        },
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "b303d37b-c95d-43d9-aece-e9ea007c523a"
+          },
+          "query": "import \"timezone\"\nimport \"date\"\nimport \"math\"\n\noption location = timezone.location(name: \"Europe/Berlin\")\n\npreis = float(v: ${strompreis})\nverguetung = float(v: ${verguetung})\nkapazitaet = float(v: ${kapazitaet})\nmaxLaden = float(v: ${ladeleistung})\nmaxEntladen = float(v: ${entladeleistung})\neta = float(v: ${wirkungsgrad})\nstandby = float(v: ${standby})\n\n// Tagesmodell: ein Ladezyklus pro Tag, 15-min-Mittelwerte (+ Bezug, - Einspeisung)\n// Der Zeitstempel ist das Ende des 15-min-Intervalls, daher 1 min zurueck\ntage = from(bucket: \"smarthome-history\")\n  |> range(start: date.add(d: 1m, to: date.truncate(t: v.timeRangeStart, unit: 1d)), stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"power\" and r._field == \"power\" and r.device == \"smartmeter\")\n  |> keep(columns: [\"_start\", \"_stop\", \"_time\", \"_value\"])\n  |> timeShift(duration: -1m)\n  |> window(every: 1d)\n  |> reduce(\n      identity: {ueber: 0.0, bezug: 0.0, ladbar: 0.0, entladbar: 0.0, stunden: 0.0},\n      fn: (r, accumulator) => ({\n        ueber: accumulator.ueber + (if r._value < 0.0 then -r._value * 0.00025 else 0.0),\n        bezug: accumulator.bezug + (if r._value > 0.0 then r._value * 0.00025 else 0.0),\n        ladbar: accumulator.ladbar + (if r._value < 0.0 then math.mMin(x: -r._value, y: maxLaden) * 0.00025 else 0.0),\n        entladbar: accumulator.entladbar + (if r._value > 0.0 then math.mMin(x: r._value, y: maxEntladen) * 0.00025 else 0.0),\n        stunden: accumulator.stunden + 0.25,\n      }))\n  |> map(fn: (r) => ({r with _time: r._start,\n      entladung: math.mMin(x: math.mMin(x: r.ladbar * eta, y: kapazitaet * math.sqrt(x: eta)), y: r.entladbar)}))\n  |> map(fn: (r) => ({r with ladung: r.entladung / eta}))\n  |> map(fn: (r) => ({r with ersparnis: r.entladung * preis - r.ladung * verguetung - r.stunden * standby * 0.001 * preis}))\n  |> group()\n  |> sort(columns: [\"_time\"])\n\ntage\n  |> reduce(\n      identity: {ueber: 0.0, bezug: 0.0, ladung: 0.0, entladung: 0.0, ersparnis: 0.0, stunden: 0.0},\n      fn: (r, accumulator) => ({\n        ueber: accumulator.ueber + r.ueber, bezug: accumulator.bezug + r.bezug,\n        ladung: accumulator.ladung + r.ladung, entladung: accumulator.entladung + r.entladung,\n        ersparnis: accumulator.ersparnis + r.ersparnis, stunden: accumulator.stunden + r.stunden,\n      }))\n  |> map(fn: (r) => ({r with\n      proJahr: r.ersparnis / r.stunden * 8760.0,\n      amortisation: float(v: ${kaufpreis}) / (r.ersparnis / r.stunden * 8760.0),\n      zyklen: r.entladung / (kapazitaet * math.sqrt(x: eta)),\n      anteil: r.entladung / r.bezug,\n      tageMitDaten: r.stunden / 24.0}))\n",
+          "refId": "A"
+        }
+      ],
+      "title": "Amortisation",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "datasource",
+        "uid": "-- Dashboard --"
+      },
+      "description": "Auf 365 Tage hochgerechnet",
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "unit": "currencyEUR"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 8,
+        "x": 8,
+        "y": 4
+      },
+      "id": 3,
+      "options": {
+        "colorMode": "none",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/^proJahr$/",
+          "values": false
+        },
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "datasource",
+            "uid": "-- Dashboard --"
+          },
+          "panelId": 2,
+          "refId": "A"
+        }
+      ],
+      "title": "Ersparnis pro Jahr",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "datasource",
+        "uid": "-- Dashboard --"
+      },
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "unit": "currencyEUR"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 8,
+        "x": 16,
+        "y": 4
+      },
+      "id": 4,
+      "options": {
+        "colorMode": "none",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/^ersparnis$/",
+          "values": false
+        },
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "datasource",
+            "uid": "-- Dashboard --"
+          },
+          "panelId": 2,
+          "refId": "A"
+        }
+      ],
+      "title": "Ersparnis im Zeitraum",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "datasource",
+        "uid": "-- Dashboard --"
+      },
+      "description": "Energie in den Speicher",
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "unit": "kwatth"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 0,
+        "y": 9
+      },
+      "id": 5,
+      "options": {
+        "colorMode": "none",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/^ladung$/",
+          "values": false
+        },
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "datasource",
+            "uid": "-- Dashboard --"
+          },
+          "panelId": 2,
+          "refId": "A"
+        }
+      ],
+      "title": "Ladung",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "datasource",
+        "uid": "-- Dashboard --"
+      },
+      "description": "Energie aus dem Speicher ins Haus",
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "unit": "kwatth"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 4,
+        "y": 9
+      },
+      "id": 6,
+      "options": {
+        "colorMode": "none",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/^entladung$/",
+          "values": false
+        },
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "datasource",
+            "uid": "-- Dashboard --"
+          },
+          "panelId": 2,
+          "refId": "A"
+        }
+      ],
+      "title": "Entladung",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "datasource",
+        "uid": "-- Dashboard --"
+      },
+      "description": "Ohne Speicher",
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "unit": "kwatth"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 8,
+        "y": 9
+      },
+      "id": 7,
+      "options": {
+        "colorMode": "none",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/^ueber$/",
+          "values": false
+        },
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "datasource",
+            "uid": "-- Dashboard --"
+          },
+          "panelId": 2,
+          "refId": "A"
+        }
+      ],
+      "title": "Überschuss (Einspeisung)",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "datasource",
+        "uid": "-- Dashboard --"
+      },
+      "description": "Ohne Speicher",
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "unit": "kwatth"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 12,
+        "y": 9
+      },
+      "id": 8,
+      "options": {
+        "colorMode": "none",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/^bezug$/",
+          "values": false
+        },
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "datasource",
+            "uid": "-- Dashboard --"
+          },
+          "panelId": 2,
+          "refId": "A"
+        }
+      ],
+      "title": "Netzbezug",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "datasource",
+        "uid": "-- Dashboard --"
+      },
+      "description": "Anteil des Netzbezugs, den der Speicher ersetzt",
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "unit": "percentunit"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 16,
+        "y": 9
+      },
+      "id": 9,
+      "options": {
+        "colorMode": "none",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/^anteil$/",
+          "values": false
+        },
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "datasource",
+            "uid": "-- Dashboard --"
+          },
+          "panelId": 2,
+          "refId": "A"
+        }
+      ],
+      "title": "Netzbezug vermieden",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "datasource",
+        "uid": "-- Dashboard --"
+      },
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 19,
+        "y": 9
+      },
+      "id": 10,
+      "options": {
+        "colorMode": "none",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/^zyklen$/",
+          "values": false
+        },
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "datasource",
+            "uid": "-- Dashboard --"
+          },
+          "panelId": 2,
+          "refId": "A"
+        }
+      ],
+      "title": "Vollzyklen",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "datasource",
+        "uid": "-- Dashboard --"
+      },
+      "description": "Fehlende Tage: Ausfälle der Messung",
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 2,
+        "x": 22,
+        "y": 9
+      },
+      "id": 11,
+      "options": {
+        "colorMode": "none",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/^tageMitDaten$/",
+          "values": false
+        },
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "datasource",
+            "uid": "-- Dashboard --"
+          },
+          "panelId": 2,
+          "refId": "A"
+        }
+      ],
+      "title": "Tage mit Daten",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "b303d37b-c95d-43d9-aece-e9ea007c523a"
+      },
+      "description": "Oben: Ladung, unten: Entladung",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "barAlignment": 1,
+            "drawStyle": "bars",
+            "fillOpacity": 80,
+            "lineWidth": 0,
+            "showPoints": "never",
+            "spanNulls": false
+          },
+          "decimals": 1,
+          "unit": "kwatth"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "ladung"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Ladung"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "#338ced",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "entladung"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Entladung"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "#e76624",
+                  "mode": "fixed"
+                }
+              },
+              {
+                "id": "custom.transform",
+                "value": "negative-Y"
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 11,
+        "w": 24,
+        "x": 0,
+        "y": 13
+      },
+      "id": 12,
+      "options": {
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "b303d37b-c95d-43d9-aece-e9ea007c523a"
+          },
+          "query": "import \"timezone\"\nimport \"date\"\nimport \"math\"\n\noption location = timezone.location(name: \"Europe/Berlin\")\n\npreis = float(v: ${strompreis})\nverguetung = float(v: ${verguetung})\nkapazitaet = float(v: ${kapazitaet})\nmaxLaden = float(v: ${ladeleistung})\nmaxEntladen = float(v: ${entladeleistung})\neta = float(v: ${wirkungsgrad})\nstandby = float(v: ${standby})\n\n// Tagesmodell: ein Ladezyklus pro Tag, 15-min-Mittelwerte (+ Bezug, - Einspeisung)\n// Der Zeitstempel ist das Ende des 15-min-Intervalls, daher 1 min zurueck\ntage = from(bucket: \"smarthome-history\")\n  |> range(start: date.add(d: 1m, to: date.truncate(t: v.timeRangeStart, unit: 1d)), stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"power\" and r._field == \"power\" and r.device == \"smartmeter\")\n  |> keep(columns: [\"_start\", \"_stop\", \"_time\", \"_value\"])\n  |> timeShift(duration: -1m)\n  |> window(every: 1d)\n  |> reduce(\n      identity: {ueber: 0.0, bezug: 0.0, ladbar: 0.0, entladbar: 0.0, stunden: 0.0},\n      fn: (r, accumulator) => ({\n        ueber: accumulator.ueber + (if r._value < 0.0 then -r._value * 0.00025 else 0.0),\n        bezug: accumulator.bezug + (if r._value > 0.0 then r._value * 0.00025 else 0.0),\n        ladbar: accumulator.ladbar + (if r._value < 0.0 then math.mMin(x: -r._value, y: maxLaden) * 0.00025 else 0.0),\n        entladbar: accumulator.entladbar + (if r._value > 0.0 then math.mMin(x: r._value, y: maxEntladen) * 0.00025 else 0.0),\n        stunden: accumulator.stunden + 0.25,\n      }))\n  |> map(fn: (r) => ({r with _time: r._start,\n      entladung: math.mMin(x: math.mMin(x: r.ladbar * eta, y: kapazitaet * math.sqrt(x: eta)), y: r.entladbar)}))\n  |> map(fn: (r) => ({r with ladung: r.entladung / eta}))\n  |> map(fn: (r) => ({r with ersparnis: r.entladung * preis - r.ladung * verguetung - r.stunden * standby * 0.001 * preis}))\n  |> group()\n  |> sort(columns: [\"_time\"])\n\ntage\n  |> keep(columns: [\"_time\", \"ueber\", \"bezug\", \"ladung\", \"entladung\", \"ersparnis\"])\n  |> duplicate(column: \"ersparnis\", as: \"kumuliert\")\n  |> cumulativeSum(columns: [\"kumuliert\"])\n  |> map(fn: (r) => ({r with kaufpreis: float(v: ${kaufpreis})}))\n",
+          "refId": "A"
+        }
+      ],
+      "title": "Laden und Entladen pro Tag (simuliert)",
+      "transformations": [
+        {
+          "id": "filterFieldsByName",
+          "options": {
+            "include": {
+              "names": [
+                "_time",
+                "ladung",
+                "entladung"
+              ]
+            }
+          }
+        }
+      ],
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "datasource",
+        "uid": "-- Dashboard --"
+      },
+      "description": "Oben: Einspeisung, unten: Netzbezug, ohne Speicher",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "barAlignment": 1,
+            "drawStyle": "bars",
+            "fillOpacity": 80,
+            "lineWidth": 0,
+            "showPoints": "never",
+            "spanNulls": false
+          },
+          "decimals": 1,
+          "unit": "kwatth"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "ueber"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Überschuss"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "#00a888",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "bezug"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Netzbezug"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "#d28e05",
+                  "mode": "fixed"
+                }
+              },
+              {
+                "id": "custom.transform",
+                "value": "negative-Y"
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 24,
+        "x": 0,
+        "y": 24
+      },
+      "id": 13,
+      "options": {
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "datasource",
+            "uid": "-- Dashboard --"
+          },
+          "panelId": 12,
+          "refId": "A"
+        }
+      ],
+      "title": "Überschuss und Netzbezug pro Tag (gemessen)",
+      "transformations": [
+        {
+          "id": "filterFieldsByName",
+          "options": {
+            "include": {
+              "names": [
+                "_time",
+                "ueber",
+                "bezug"
+              ]
+            }
+          }
+        }
+      ],
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "b303d37b-c95d-43d9-aece-e9ea007c523a"
+      },
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 80,
+            "lineWidth": 0
+          },
+          "decimals": 0,
+          "unit": "currencyEUR"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "_time"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Monat"
+              },
+              {
+                "id": "unit",
+                "value": "time:MMM YY"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "ersparnis"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Ersparnis"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "#338ced",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 12,
+        "x": 0,
+        "y": 34
+      },
+      "id": 14,
+      "options": {
+        "barWidth": 0.9,
+        "groupWidth": 0.7,
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": false
+        },
+        "orientation": "vertical",
+        "showValue": "always",
+        "stacking": "none",
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        },
+        "xField": "_time",
+        "xTickLabelSpacing": 0
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "b303d37b-c95d-43d9-aece-e9ea007c523a"
+          },
+          "query": "import \"timezone\"\nimport \"date\"\nimport \"math\"\n\noption location = timezone.location(name: \"Europe/Berlin\")\n\npreis = float(v: ${strompreis})\nverguetung = float(v: ${verguetung})\nkapazitaet = float(v: ${kapazitaet})\nmaxLaden = float(v: ${ladeleistung})\nmaxEntladen = float(v: ${entladeleistung})\neta = float(v: ${wirkungsgrad})\nstandby = float(v: ${standby})\n\n// Tagesmodell: ein Ladezyklus pro Tag, 15-min-Mittelwerte (+ Bezug, - Einspeisung)\n// Der Zeitstempel ist das Ende des 15-min-Intervalls, daher 1 min zurueck\ntage = from(bucket: \"smarthome-history\")\n  |> range(start: date.add(d: 1m, to: date.truncate(t: v.timeRangeStart, unit: 1d)), stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"power\" and r._field == \"power\" and r.device == \"smartmeter\")\n  |> keep(columns: [\"_start\", \"_stop\", \"_time\", \"_value\"])\n  |> timeShift(duration: -1m)\n  |> window(every: 1d)\n  |> reduce(\n      identity: {ueber: 0.0, bezug: 0.0, ladbar: 0.0, entladbar: 0.0, stunden: 0.0},\n      fn: (r, accumulator) => ({\n        ueber: accumulator.ueber + (if r._value < 0.0 then -r._value * 0.00025 else 0.0),\n        bezug: accumulator.bezug + (if r._value > 0.0 then r._value * 0.00025 else 0.0),\n        ladbar: accumulator.ladbar + (if r._value < 0.0 then math.mMin(x: -r._value, y: maxLaden) * 0.00025 else 0.0),\n        entladbar: accumulator.entladbar + (if r._value > 0.0 then math.mMin(x: r._value, y: maxEntladen) * 0.00025 else 0.0),\n        stunden: accumulator.stunden + 0.25,\n      }))\n  |> map(fn: (r) => ({r with _time: r._start,\n      entladung: math.mMin(x: math.mMin(x: r.ladbar * eta, y: kapazitaet * math.sqrt(x: eta)), y: r.entladbar)}))\n  |> map(fn: (r) => ({r with ladung: r.entladung / eta}))\n  |> map(fn: (r) => ({r with ersparnis: r.entladung * preis - r.ladung * verguetung - r.stunden * standby * 0.001 * preis}))\n  |> group()\n  |> sort(columns: [\"_time\"])\n\ntage\n  |> map(fn: (r) => ({r with monat: date.truncate(t: r._time, unit: 1mo)}))\n  |> group(columns: [\"monat\"])\n  |> reduce(\n      identity: {bezug: 0.0, entladung: 0.0, ersparnis: 0.0},\n      fn: (r, accumulator) => ({bezug: accumulator.bezug + r.bezug, entladung: accumulator.entladung + r.entladung, ersparnis: accumulator.ersparnis + r.ersparnis}))\n  |> group()\n  |> rename(columns: {monat: \"_time\"})\n  |> sort(columns: [\"_time\"])\n  |> map(fn: (r) => ({_time: r._time, ohne: r.bezug, mit: r.bezug - r.entladung, ersparnis: r.ersparnis}))\n",
+          "refId": "A"
+        }
+      ],
+      "title": "Ersparnis pro Monat",
+      "transformations": [
+        {
+          "id": "filterFieldsByName",
+          "options": {
+            "include": {
+              "names": [
+                "_time",
+                "ersparnis"
+              ]
+            }
+          }
+        }
+      ],
+      "type": "barchart"
+    },
+    {
+      "datasource": {
+        "type": "datasource",
+        "uid": "-- Dashboard --"
+      },
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 80,
+            "lineWidth": 0
+          },
+          "decimals": 0,
+          "unit": "kwatth"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "_time"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Monat"
+              },
+              {
+                "id": "unit",
+                "value": "time:MMM YY"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "ohne"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "ohne Speicher"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "#338ced",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "mit"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "mit Speicher"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "#e76624",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 12,
+        "x": 12,
+        "y": 34
+      },
+      "id": 15,
+      "options": {
+        "barWidth": 0.9,
+        "groupWidth": 0.7,
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "orientation": "vertical",
+        "showValue": "never",
+        "stacking": "none",
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        },
+        "xField": "_time",
+        "xTickLabelSpacing": 0
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "datasource",
+            "uid": "-- Dashboard --"
+          },
+          "panelId": 14,
+          "refId": "A"
+        }
+      ],
+      "title": "Netzbezug pro Monat: ohne und mit Speicher",
+      "transformations": [
+        {
+          "id": "filterFieldsByName",
+          "options": {
+            "include": {
+              "names": [
+                "_time",
+                "ohne",
+                "mit"
+              ]
+            }
+          }
+        }
+      ],
+      "type": "barchart"
+    },
+    {
+      "datasource": {
+        "type": "datasource",
+        "uid": "-- Dashboard --"
+      },
+      "description": "Ab Beginn des gewählten Zeitraums",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "barAlignment": 1,
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "lineWidth": 2,
+            "showPoints": "never",
+            "spanNulls": false
+          },
+          "decimals": 1,
+          "unit": "currencyEUR"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "kumuliert"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Ersparnis (Summe)"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "#338ced",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "kaufpreis"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Kaufpreis"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "#e76624",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 12,
+        "x": 0,
+        "y": 44
+      },
+      "id": 16,
+      "options": {
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "datasource",
+            "uid": "-- Dashboard --"
+          },
+          "panelId": 12,
+          "refId": "A"
+        }
+      ],
+      "title": "Summe der Ersparnis und Kaufpreis",
+      "transformations": [
+        {
+          "id": "filterFieldsByName",
+          "options": {
+            "include": {
+              "names": [
+                "_time",
+                "kumuliert",
+                "kaufpreis"
+              ]
+            }
+          }
+        }
+      ],
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "b303d37b-c95d-43d9-aece-e9ea007c523a"
+      },
+      "description": "Bei langen Zeiträumen gemittelt; für einzelne Tage hineinzoomen",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "barAlignment": 1,
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "lineWidth": 2,
+            "showPoints": "never",
+            "spanNulls": false
+          },
+          "decimals": 0,
+          "unit": "watt"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "ueberschuss"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Überschuss"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "#00a888",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "bezug"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Netzbezug"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "#d28e05",
+                  "mode": "fixed"
+                }
+              },
+              {
+                "id": "custom.transform",
+                "value": "negative-Y"
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 12,
+        "x": 12,
+        "y": 44
+      },
+      "id": 17,
+      "options": {
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "b303d37b-c95d-43d9-aece-e9ea007c523a"
+          },
+          "query": "from(bucket: \"smarthome-history\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"power\" and r._field == \"power\" and r.device == \"smartmeter\")\n  |> keep(columns: [\"_start\", \"_stop\", \"_time\", \"_value\"])\n  |> aggregateWindow(every: if int(v: v.windowPeriod) < int(v: 15m) then 15m else v.windowPeriod, fn: mean, createEmpty: false)\n  |> map(fn: (r) => ({_time: r._time, ueberschuss: if r._value < 0.0 then -r._value else 0.0, bezug: if r._value > 0.0 then r._value else 0.0}))\n",
+          "refId": "A"
+        }
+      ],
+      "title": "Leistung am Netzanschluss (gemessen)",
+      "type": "timeseries"
+    }
+  ],
+  "refresh": "",
+  "schemaVersion": 42,
+  "tags": [
+    "strom"
+  ],
+  "templating": {
+    "list": [
+      {
+        "current": {
+          "text": "0.34",
+          "value": "0.34"
+        },
+        "hide": 0,
+        "label": "Strompreis €/kWh",
+        "name": "strompreis",
+        "options": [
+          {
+            "selected": true,
+            "text": "0.34",
+            "value": "0.34"
+          }
+        ],
+        "query": "0.34",
+        "skipUrlSync": false,
+        "type": "textbox"
+      },
+      {
+        "current": {
+          "text": "0.082",
+          "value": "0.082"
+        },
+        "hide": 0,
+        "label": "Einspeisevergütung €/kWh",
+        "name": "verguetung",
+        "options": [
+          {
+            "selected": true,
+            "text": "0.082",
+            "value": "0.082"
+          }
+        ],
+        "query": "0.082",
+        "skipUrlSync": false,
+        "type": "textbox"
+      },
+      {
+        "current": {
+          "text": "800",
+          "value": "800"
+        },
+        "hide": 0,
+        "label": "Kaufpreis €",
+        "name": "kaufpreis",
+        "options": [
+          {
+            "selected": true,
+            "text": "800",
+            "value": "800"
+          }
+        ],
+        "query": "800",
+        "skipUrlSync": false,
+        "type": "textbox"
+      },
+      {
+        "current": {
+          "text": "4.6",
+          "value": "4.6"
+        },
+        "hide": 0,
+        "label": "Nutzbare Kapazität kWh",
+        "name": "kapazitaet",
+        "options": [
+          {
+            "selected": true,
+            "text": "4.6",
+            "value": "4.6"
+          }
+        ],
+        "query": "4.6",
+        "skipUrlSync": false,
+        "type": "textbox"
+      },
+      {
+        "current": {
+          "text": "2500",
+          "value": "2500"
+        },
+        "hide": 0,
+        "label": "Max. Laden W",
+        "name": "ladeleistung",
+        "options": [
+          {
+            "selected": true,
+            "text": "2500",
+            "value": "2500"
+          }
+        ],
+        "query": "2500",
+        "skipUrlSync": false,
+        "type": "textbox"
+      },
+      {
+        "current": {
+          "text": "800",
+          "value": "800"
+        },
+        "hide": 0,
+        "label": "Max. Entladen W",
+        "name": "entladeleistung",
+        "options": [
+          {
+            "selected": true,
+            "text": "800",
+            "value": "800"
+          }
+        ],
+        "query": "800",
+        "skipUrlSync": false,
+        "type": "textbox"
+      },
+      {
+        "current": {
+          "text": "0.80",
+          "value": "0.80"
+        },
+        "hide": 0,
+        "label": "Wirkungsgrad (Laden+Entladen)",
+        "name": "wirkungsgrad",
+        "options": [
+          {
+            "selected": true,
+            "text": "0.80",
+            "value": "0.80"
+          }
+        ],
+        "query": "0.80",
+        "skipUrlSync": false,
+        "type": "textbox"
+      },
+      {
+        "current": {
+          "text": "5",
+          "value": "5"
+        },
+        "hide": 0,
+        "label": "Standby W",
+        "name": "standby",
+        "options": [
+          {
+            "selected": true,
+            "text": "5",
+            "value": "5"
+          }
+        ],
+        "query": "5",
+        "skipUrlSync": false,
+        "type": "textbox"
+      }
+    ]
+  },
+  "time": {
+    "from": "now-1y/d",
+    "to": "now"
+  },
+  "timepicker": {},
+  "timezone": "browser",
+  "title": "Batterie Simulation",
+  "uid": "batterie-simulation",
+  "weekStart": ""
+}

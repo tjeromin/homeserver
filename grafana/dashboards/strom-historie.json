@@ -1,0 +1,795 @@
+{
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
+  },
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 0,
+  "links": [],
+  "liveNow": false,
+  "panels": [
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "id": 23,
+      "panels": [],
+      "title": "Werte",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "b303d37b-c95d-43d9-aece-e9ea007c523a"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "fixedColor": "text",
+            "mode": "fixed"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "kwatth"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "consumption"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Verbrauch brutto"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "exportedkWh"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Export"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "importedkWh"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Import"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "myValue"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Produktion PV + Balkon"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "selfUsedkWh"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Eigenverbrauch"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "saved"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Gespart"
+              },
+              {
+                "id": "unit",
+                "value": "currencyEUR"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "sold"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Verkauft"
+              },
+              {
+                "id": "unit",
+                "value": "currencyEUR"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "autarky"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Autarkie"
+              },
+              {
+                "id": "unit",
+                "value": "percentunit"
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 11,
+        "w": 24,
+        "x": 0,
+        "y": 1
+      },
+      "id": 24,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "horizontal",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto",
+        "wideLayout": true
+      },
+      "pluginVersion": "10.2.2",
+      "targets": [
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "b303d37b-c95d-43d9-aece-e9ea007c523a"
+          },
+          "hide": true,
+          "query": "import \"timezone\"\r\n\r\noption location = timezone.location(name: \"Europe/Berlin\")\r\n\r\npv = from(bucket: \"smarthome\")\r\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\r\n  |> filter(fn: (r) => r._measurement == \"power\" and r._field == \"dailyProducedWh\")\r\n  |> last()\r\n  |> findRecord(fn: (key) => true, idx: 0)\r\n\r\ntotal = from(bucket: \"smarthome\")\r\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\r\n  |> filter(fn: (r) => r._measurement == \"power\" and r._field == \"producedPowerBalkon\")\r\n  |> aggregateWindow(every: 1m, fn: mean)\r\n  |> integral()\r\n  |> map(fn: (r) => ({ r with _value: r._value / 3600. + pv._value }))\r\n  |> last()\r\n  |> findRecord(fn: (key) => true, idx: 0)\r\n\r\nfrom(bucket: \"smarthome\")\r\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\r\n  |> filter(fn: (r) => r._measurement == \"power\")\r\n  |> filter(fn: (r) => r._field == \"exportedkWh\" or r._field == \"importedkWh\")\r\n  |> spread()\r\n  |> pivot(rowKey: [\"_measurement\"], columnKey: [\"_field\"], valueColumn: \"_value\")\r\n  |> map(fn: (r) => ({ r: r[\"importedkWh\"]  + total._value * 0.001 - r[\"exportedkWh\"]}))",
+          "refId": "Verbrauch brutto alle Werte"
+        },
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "b303d37b-c95d-43d9-aece-e9ea007c523a"
+          },
+          "hide": false,
+          "query": "import \"date\"\r\nimport \"timezone\"\r\n\r\noption location = timezone.location(name: \"Europe/Berlin\")\r\n\r\ncarportWh = from(bucket: \"smarthome-history\")\r\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\r\n  |> filter(fn: (r) => r[\"_measurement\"] == \"power\")\r\n  |> filter(fn: (r) => r[\"_field\"] == \"producedPower\" and r[\"location\"] == \"carport\")\r\n  |> integral(unit: 1h)\r\n  |> findRecord(fn: (key) => true, idx: 0)\r\n\r\ntotalkWh = from(bucket: \"smarthome-history\")\r\n  |> range(start: date.truncate(t: v.timeRangeStart, unit: 1d), stop: v.timeRangeStop)\r\n  |> filter(fn: (r) => r[\"_measurement\"] == \"power\")\r\n  |> filter(fn: (r) => (r[\"_field\"] == \"dailyProducedWh\" and r[\"location\"] == \"roof-total\"))\r\n  |> aggregateWindow(every: 1d, fn: last)\r\n  |> sum()\r\n  |> map(fn: (r) => ({ r with myValue: 0.001 * (r._value + carportWh._value) }))\r\n  |> drop(columns: [\"_value\"])\r\n  |> yield(name: \"totalkWh\")\r\n  |> findRecord(fn: (key) => true, idx: 0)\r\n\r\nfrom(bucket: \"smarthome-history\")\r\n  |> range(start: date.truncate(t: v.timeRangeStart, unit: 1d), stop: v.timeRangeStop)\r\n  |> filter(fn: (r) => r[\"_measurement\"] == \"power\")\r\n  |> filter(fn: (r) => (r[\"_field\"] == \"exportedkWh\" and r[\"device\"] == \"smartmeter\") or (r[\"_field\"] == \"importedkWh\" and r[\"device\"] == \"smartmeter\"))\r\n  |> spread()\r\n  |> pivot(rowKey: [\"_measurement\"], columnKey: [\"_field\"], valueColumn: \"_value\")\r\n  |> map(fn: (r) => ({ r with consumption: r[\"importedkWh\"] + totalkWh.myValue - r[\"exportedkWh\"], selfUsedkWh: totalkWh.myValue - r[\"exportedkWh\"] }))\r\n  |> map(fn: (r) => ({ r with saved: r[\"selfUsedkWh\"] * 0.34, sold: r[\"exportedkWh\"] * 0.082, autarky: r[\"selfUsedkWh\"] / r[\"consumption\"] }))\r\n  |> yield(name: \"Verbrauch\")",
+          "refId": "Verbrauch brutto history"
+        }
+      ],
+      "title": "Werte in Zeitraum",
+      "type": "stat"
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 12
+      },
+      "id": 26,
+      "panels": [],
+      "title": "Insgesamt",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "b303d37b-c95d-43d9-aece-e9ea007c523a"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "fixedColor": "text",
+            "mode": "fixed"
+          },
+          "decimals": 3,
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "kwatth"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 3,
+        "w": 3,
+        "x": 0,
+        "y": 13
+      },
+      "id": 25,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto",
+        "wideLayout": true
+      },
+      "pluginVersion": "10.2.2",
+      "targets": [
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "b303d37b-c95d-43d9-aece-e9ea007c523a"
+          },
+          "query": "import \"timezone\"\r\n\r\noption location = timezone.location(name: \"Europe/Berlin\")\r\n\r\nfrom(bucket: \"smarthome\")\r\n  |> range(start: today())\r\n  |> filter(fn: (r) => r._measurement == \"power\" and r._field == \"importedkWh\")\r\n  |> last()",
+          "refId": "A"
+        }
+      ],
+      "title": "Import",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "b303d37b-c95d-43d9-aece-e9ea007c523a"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "fixedColor": "text",
+            "mode": "fixed"
+          },
+          "decimals": 3,
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "kwatth"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 3,
+        "w": 3,
+        "x": 3,
+        "y": 13
+      },
+      "id": 27,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto",
+        "wideLayout": true
+      },
+      "pluginVersion": "10.2.2",
+      "targets": [
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "b303d37b-c95d-43d9-aece-e9ea007c523a"
+          },
+          "query": "import \"timezone\"\r\n\r\noption location = timezone.location(name: \"Europe/Berlin\")\r\n\r\nfrom(bucket: \"smarthome\")\r\n  |> range(start: today())\r\n  |> filter(fn: (r) => r._measurement == \"power\" and r._field == \"exportedkWh\")\r\n  |> last()",
+          "refId": "A"
+        }
+      ],
+      "title": "Export",
+      "type": "stat"
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 16
+      },
+      "id": 21,
+      "panels": [],
+      "title": "Diagramme",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "datasource",
+        "uid": "-- Mixed --"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "continuous-GrYlRd",
+            "seriesBy": "last"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "bars",
+            "fillOpacity": 75,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineStyle": {
+              "fill": "solid"
+            },
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "spanNulls": 300000,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "fieldMinMax": false,
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "kwatth"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "consumption"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Verbrauch brutto"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "yellow",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "totalProducedWh"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Produktion PV + Balkon"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "blue",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 11,
+        "w": 24,
+        "x": 0,
+        "y": 17
+      },
+      "id": 1,
+      "options": {
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "b303d37b-c95d-43d9-aece-e9ea007c523a"
+          },
+          "query": "import \"timezone\"\r\nimport \"date\"\r\n\r\noption location = timezone.location(name: \"Europe/Berlin\")\r\n\r\ncarportWh = from(bucket: \"smarthome-history\")\r\n  |> range(start: date.truncate(t: v.timeRangeStart, unit: ${aggregationPeriod}), stop: v.timeRangeStop)\r\n  |> filter(fn: (r) => r[\"_measurement\"] == \"power\")\r\n  |> filter(fn: (r) => r[\"_field\"] == \"producedPower\" and r[\"location\"] == \"carport\")\r\n  |> aggregateWindow(every: ${aggregationPeriod}, \r\n      fn: (column, tables=<-) => tables |> integral(unit: 1h), \r\n      timeSrc: \"_start\")\r\n  |> keep(columns: [\"_start\", \"_stop\", \"_time\", \"_measurement\", \"_field\", \"_value\"])\r\n\r\npv = from(bucket: \"smarthome-history\")\r\n  |> range(start: date.truncate(t: v.timeRangeStart, unit: ${aggregationPeriod}), stop: v.timeRangeStop)\r\n  |> filter(fn: (r) => r[\"_measurement\"] == \"power\")\r\n  |> filter(fn: (r) => (r[\"_field\"] == \"dailyProducedWh\" and r[\"location\"] == \"roof-total\"))\r\n  |> aggregateWindow(every: ${aggregationPeriod}, fn: last, timeSrc: \"_start\")\r\n  |> keep(columns: [\"_start\", \"_stop\", \"_time\", \"_measurement\", \"_field\", \"_value\"])\r\n\r\nimExport = from(bucket: \"smarthome-history\")\r\n  |> range(start: date.truncate(t: v.timeRangeStart, unit: ${aggregationPeriod}), stop: v.timeRangeStop)\r\n  |> filter(fn: (r) => r[\"_measurement\"] == \"power\")\r\n  |> filter(fn: (r) => (r[\"_field\"] == \"exportedkWh\" and r[\"device\"] == \"smartmeter\") \r\n    or (r[\"_field\"] == \"importedkWh\" and r[\"device\"] == \"smartmeter\"))\r\n  |> aggregateWindow(every: ${aggregationPeriod}, fn: spread, timeSrc: \"_start\")\r\n  |> keep(columns: [\"_start\", \"_stop\", \"_time\", \"_measurement\", \"_field\", \"_value\"])\r\n\r\nunion(tables: [carportWh, pv, imExport])\r\n  |> group()\r\n  |> pivot(rowKey: [\"_time\"], columnKey: [\"_field\"], valueColumn: \"_value\")\r\n  |> map(fn: (r) => ({ r with consumption: r[\"importedkWh\"] + 0.001 * r[\"dailyProducedWh\"] + 0.001 * r[\"producedPower\"] - r[\"exportedkWh\"],\r\n    totalProducedWh: 0.001 * r[\"dailyProducedWh\"] + 0.001 * r[\"producedPower\"] }))\r\n  |> keep(columns: [\"_start\", \"_stop\", \"_time\", \"_measurement\", \"_field\", \"consumption\", \"totalProducedWh\"])\r\n",
+          "refId": "Verbrauch"
+        },
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "b303d37b-c95d-43d9-aece-e9ea007c523a"
+          },
+          "hide": true,
+          "query": "import \"timezone\"\r\nimport \"date\"\r\n\r\noption location = timezone.location(name: \"Europe/Berlin\")\r\n\r\nfrom(bucket: \"smarthome\")\r\n  |> range(start: date.truncate(t: v.timeRangeStart, unit: 1d), stop: v.timeRangeStop)\r\n  |> filter(fn: (r) => r[\"_measurement\"] == \"power\")\r\n  |> filter(fn: (r) => r[\"_field\"] == \"producedPower\" or r[\"_field\"] == \"producedPowerBalkon\")\r\n  |> map(fn: (r) => ({ _value: if r._value < 0. then 0. else r._value, _time: r._time, _field: r._field }))\r\n  |> pivot(rowKey: [\"_time\"], columnKey: [\"_field\"], valueColumn: \"_value\")\r\n  |> map(fn: (r) => ({ r with _value: (r[\"producedPower\"] + r[\"producedPowerBalkon\"]) / 3600. }))\r\n  |> aggregateWindow(every: 1d, fn: integral, timeSrc: \"_start\")\r\n  |> yield(name: \"Produktion\")",
+          "refId": "Produktion"
+        }
+      ],
+      "title": "Verbrauch",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "datasource",
+        "uid": "-- Mixed --"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "continuous-GrYlRd",
+            "seriesBy": "last"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "bars",
+            "fillOpacity": 75,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineStyle": {
+              "fill": "solid"
+            },
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "spanNulls": 300000,
+            "stacking": {
+              "group": "A",
+              "mode": "normal"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "fieldMinMax": false,
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "watth"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Sun altitude"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Sonnenstand"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "semi-dark-yellow",
+                  "mode": "fixed"
+                }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 2
+              },
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "solid"
+                }
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "hidden"
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "PVWest"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "PV West"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "light-blue",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "PVOst"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "PV Ost"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "dark-blue",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "Balkon"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "orange",
+                  "mode": "fixed"
+                }
+              },
+              {
+                "id": "displayName",
+                "value": "Balkon"
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 11,
+        "w": 24,
+        "x": 0,
+        "y": 28
+      },
+      "id": 22,
+      "options": {
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "b303d37b-c95d-43d9-aece-e9ea007c523a"
+          },
+          "hide": false,
+          "query": "import \"timezone\"\r\nimport \"date\"\r\n\r\noption location = timezone.location(name: \"Europe/Berlin\")\r\n\r\nfrom(bucket: \"smarthome-history\")\r\n  |> range(start: date.truncate(t: v.timeRangeStart, unit: ${aggregationPeriod}), stop: v.timeRangeStop)\r\n  |> filter(fn: (r) => r[\"_measurement\"] == \"power\")\r\n  |> filter(fn: (r) => r[\"_field\"] == \"producedPower\" and r[\"location\"] == \"roof-west\")\r\n  |> aggregateWindow(every: ${aggregationPeriod}, fn: integral, timeSrc: \"_start\")\r\n  |> map(fn: (r) => ({ _value: r._value / 3600., _time: r._time, _field: r._field }))",
+          "refId": "PVWest"
+        },
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "b303d37b-c95d-43d9-aece-e9ea007c523a"
+          },
+          "hide": false,
+          "query": "import \"timezone\"\r\nimport \"date\"\r\n\r\noption location = timezone.location(name: \"Europe/Berlin\")\r\n\r\nfrom(bucket: \"smarthome-history\")\r\n  |> range(start: date.truncate(t: v.timeRangeStart, unit: ${aggregationPeriod}), stop: v.timeRangeStop)\r\n  |> filter(fn: (r) => r[\"_measurement\"] == \"power\")\r\n  |> filter(fn: (r) => r[\"_field\"] == \"producedPower\" and r[\"location\"] == \"roof-east\")\r\n  |> aggregateWindow(every: ${aggregationPeriod}, fn: integral, timeSrc: \"_start\")\r\n  |> map(fn: (r) => ({ _value: r._value / 3600., _time: r._time, _field: r._field }))",
+          "refId": "PVOst"
+        },
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "b303d37b-c95d-43d9-aece-e9ea007c523a"
+          },
+          "hide": false,
+          "query": "import \"timezone\"\r\nimport \"date\"\r\n\r\noption location = timezone.location(name: \"Europe/Berlin\")\r\n\r\nfrom(bucket: \"smarthome-history\")\r\n  |> range(start: date.truncate(t: v.timeRangeStart, unit: ${aggregationPeriod}), stop: v.timeRangeStop)\r\n  |> filter(fn: (r) => r[\"_measurement\"] == \"power\")\r\n  |> filter(fn: (r) => r[\"_field\"] == \"producedPower\" and r[\"location\"] == \"carport\")\r\n  |> aggregateWindow(every: ${aggregationPeriod},\r\n      fn: (column, tables=<-) => tables |> integral(unit: 1h), \r\n      timeSrc: \"_start\")",
+          "refId": "Balkon"
+        }
+      ],
+      "title": "Photovoltaik",
+      "type": "timeseries"
+    }
+  ],
+  "refresh": "",
+  "schemaVersion": 38,
+  "tags": [],
+  "templating": {
+    "list": [
+      {
+        "current": {
+          "selected": false,
+          "text": "1d",
+          "value": "1d"
+        },
+        "hide": 0,
+        "includeAll": false,
+        "label": "Intervall",
+        "multi": false,
+        "name": "aggregationPeriod",
+        "options": [
+          {
+            "selected": false,
+            "text": "1h",
+            "value": "1h"
+          },
+          {
+            "selected": true,
+            "text": "1d",
+            "value": "1d"
+          },
+          {
+            "selected": false,
+            "text": "1mo",
+            "value": "1mo"
+          },
+          {
+            "selected": false,
+            "text": "1y",
+            "value": "1y"
+          }
+        ],
+        "query": "1h, 1d, 1mo, 1y",
+        "queryValue": "",
+        "skipUrlSync": false,
+        "type": "custom"
+      }
+    ]
+  },
+  "time": {
+    "from": "now/d -7d",
+    "to": "now"
+  },
+  "timepicker": {
+    "refresh_intervals": [
+      "1m",
+      "5m"
+    ]
+  },
+  "timezone": "",
+  "title": "Strom Historie",
+  "uid": "acf88005-4b80-44cc-84dc-80f5571aea00",
+  "weekStart": ""
+}
