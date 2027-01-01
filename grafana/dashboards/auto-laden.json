@@ -1,0 +1,1165 @@
+{
+  "annotations": {
+    "list": []
+  },
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "links": [],
+  "panels": [
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "b303d37b-c95d-43d9-aece-e9ea007c523a"
+      },
+      "description": "Startet die Ladung über das ioBroker-Skript \"wallbox_charge\". Eine neue Anfrage ersetzt die alte. Höchstens eine Anfrage alle 5 Minuten.",
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 8,
+        "x": 0,
+        "y": 0
+      },
+      "id": 1,
+      "title": "Laden starten",
+      "type": "volkovlabs-form-panel",
+      "pluginVersion": "6.3.6",
+      "targets": [],
+      "options": {
+        "sync": false,
+        "initial": {
+          "method": "-",
+          "url": "",
+          "header": [],
+          "contentType": "application/json",
+          "payloadMode": "custom",
+          "getPayload": "return {}",
+          "payload": {},
+          "datasource": "",
+          "highlight": false,
+          "highlightColor": "red",
+          "confirm": false,
+          "code": "// Proposal for the departure: tomorrow 7:00\nconst departure = new Date();\ndeparture.setDate(departure.getDate() + 1);\ndeparture.setHours(7, 0, 0, 0);\ncontext.panel.patchFormValue({ departure: departure.toISOString() });\ncontext.panel.enableSubmit();"
+        },
+        "updateEnabled": "manual",
+        "update": {
+          "method": "datasource",
+          "datasource": "Wallbox",
+          "url": "",
+          "header": [],
+          "contentType": "application/json",
+          "confirm": true,
+          "payloadMode": "custom",
+          "getPayload": "const value = (id) => context.panel.elements.find((element) => element.id === id)?.value;\nconst withDeparture = value('withDeparture') === 'mit' && value('mode') !== 'fast';\nreturn { target: value('target'), mode: value('mode'), departure: withDeparture ? value('departure') : '' };",
+          "payload": {
+            "refId": "A",
+            "type": "json",
+            "source": "url",
+            "parser": "backend",
+            "format": "table",
+            "url": "http://iobroker:8095/charge",
+            "root_selector": "",
+            "columns": [],
+            "filters": [],
+            "url_options": {
+              "method": "POST",
+              "data": "{\"target\": ${payload.target}, \"mode\": \"${payload.mode}\", \"departure\": \"${payload.departure}\"}",
+              "body_type": "raw",
+              "body_content_type": "application/json",
+              "headers": [],
+              "params": []
+            }
+          },
+          "code": "const value = (name) => context.panel.response?.data?.[0]?.fields?.find((field) => field.name === name)?.values[0];\nif (value('accepted')) {\n  context.grafana.notifySuccess(['Laden starten', `${value('message')}. Das Ergebnis erscheint in \"Letzte Meldung\", das kann einige Minuten dauern.`]);\n  setTimeout(() => context.grafana.refresh(), 5000);\n} else {\n  // notifyError shows nothing in Grafana 13.2\n  context.grafana.notifyWarning(['Nicht angenommen', value('message') || 'Das ioBroker-Skript \"wallbox_charge\" antwortet nicht.']);\n}"
+        },
+        "resetAction": {
+          "mode": "initial",
+          "code": "",
+          "getPayload": "return {}",
+          "payload": {},
+          "confirm": false
+        },
+        "elementValueChanged": "",
+        "buttonGroup": {
+          "orientation": "left",
+          "size": "md"
+        },
+        "submit": {
+          "variant": "primary",
+          "text": "Laden starten",
+          "icon": "bolt",
+          "backgroundColor": "purple",
+          "foregroundColor": "yellow"
+        },
+        "reset": {
+          "variant": "hidden",
+          "text": "Zurücksetzen",
+          "icon": "process",
+          "backgroundColor": "purple",
+          "foregroundColor": "yellow"
+        },
+        "saveDefault": {
+          "variant": "hidden",
+          "text": "Save Default",
+          "icon": "save"
+        },
+        "layout": {
+          "variant": "single",
+          "orientation": "horizontal",
+          "padding": 10,
+          "sectionVariant": "default",
+          "sections": []
+        },
+        "confirmModal": {
+          "title": "Laden starten?",
+          "body": "Die bisherige Planung wird ersetzt.",
+          "columns": {
+            "include": [
+              "name",
+              "newValue"
+            ],
+            "name": "",
+            "oldValue": "Vorher",
+            "newValue": "Wert"
+          },
+          "confirm": "Laden starten",
+          "cancel": "Abbrechen",
+          "elementDisplayMode": "all"
+        },
+        "elements": [
+          {
+            "uid": "target",
+            "id": "target",
+            "title": "Ziel-SoC",
+            "type": "slider",
+            "labelWidth": 14,
+            "width": null,
+            "tooltip": "Das Auto hört bei diesem Ladestand von selbst auf. Nur 50, 60, 70, 80, 90 oder 100 %.",
+            "section": "",
+            "unit": "%",
+            "background": "",
+            "labelBackground": "",
+            "labelColor": "",
+            "showIf": "",
+            "disableIf": "",
+            "min": 50,
+            "max": 100,
+            "step": 10,
+            "value": 80
+          },
+          {
+            "uid": "mode",
+            "id": "mode",
+            "title": "Modus",
+            "type": "radio",
+            "labelWidth": 14,
+            "width": null,
+            "tooltip": "Eco+: nur Solarüberschuss. Eco: startet sofort, mit Netzstrom wenn die Sonne nicht reicht. Fast: sofort volle Leistung.",
+            "section": "",
+            "unit": "",
+            "background": "",
+            "labelBackground": "",
+            "labelColor": "",
+            "showIf": "",
+            "disableIf": "",
+            "value": "eco+",
+            "options": [
+              {
+                "id": "eco",
+                "label": "Eco",
+                "type": "string",
+                "value": "eco"
+              },
+              {
+                "id": "eco+",
+                "label": "Eco+",
+                "type": "string",
+                "value": "eco+"
+              },
+              {
+                "id": "fast",
+                "label": "Fast",
+                "type": "string",
+                "value": "fast"
+              }
+            ],
+            "optionsSource": "Custom",
+            "allowCustomValue": false
+          },
+          {
+            "uid": "withDeparture",
+            "id": "withDeparture",
+            "title": "Abfahrt",
+            "type": "radio",
+            "labelWidth": 14,
+            "width": null,
+            "tooltip": "Mit Abfahrt wird die volle Leistung genutzt, wenn das Ziel sonst nicht rechtzeitig erreicht wird, und zwar so spät wie möglich.",
+            "section": "",
+            "unit": "",
+            "background": "",
+            "labelBackground": "",
+            "labelColor": "",
+            "showIf": "return context.panel.elements.find((element) => element.id === 'mode')?.value !== 'fast';",
+            "disableIf": "",
+            "value": "ohne",
+            "options": [
+              {
+                "id": "ohne",
+                "label": "Ohne",
+                "type": "string",
+                "value": "ohne"
+              },
+              {
+                "id": "mit",
+                "label": "Mit Abfahrt",
+                "type": "string",
+                "value": "mit"
+              }
+            ],
+            "optionsSource": "Custom",
+            "allowCustomValue": false
+          },
+          {
+            "uid": "departure",
+            "id": "departure",
+            "title": "Abfahrt am",
+            "type": "datetime",
+            "labelWidth": 14,
+            "width": null,
+            "tooltip": "Höchstens 7 Tage im Voraus.",
+            "section": "",
+            "unit": "",
+            "background": "",
+            "labelBackground": "",
+            "labelColor": "",
+            "showIf": "return context.panel.elements.find((element) => element.id === 'mode')?.value !== 'fast' && context.panel.elements.find((element) => element.id === 'withDeparture')?.value === 'mit';",
+            "disableIf": "",
+            "value": "",
+            "isUseLocalTime": true
+          }
+        ]
+      }
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "b303d37b-c95d-43d9-aece-e9ea007c523a"
+      },
+      "description": "Ergebnis der letzten Anfrage oder Prüfung. \"TEST\" bedeutet, dass das Skript im Testmodus ist und nichts am Auto oder an der Wallbox ändert.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "fixedColor": "text",
+            "mode": "fixed"
+          },
+          "mappings": [],
+          "thresholds": {
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ],
+            "mode": "absolute"
+          },
+          "unit": "none",
+          "noValue": "–"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 3,
+        "w": 16,
+        "x": 8,
+        "y": 0
+      },
+      "id": 2,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/^_value$/",
+          "values": false
+        },
+        "showPercentChange": false,
+        "textMode": "value",
+        "wideLayout": true,
+        "text": {
+          "valueSize": 20
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "b303d37b-c95d-43d9-aece-e9ea007c523a"
+          },
+          "query": "from(bucket: \"smarthome\")\n  |> range(start: -30d)\n  |> filter(fn: (r) => r._measurement == \"car\" and r._field == \"chargeResult\")\n  |> last()\n  |> keep(columns: [\"_value\"])\n",
+          "refId": "A"
+        }
+      ],
+      "title": "Letzte Meldung",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "b303d37b-c95d-43d9-aece-e9ea007c523a"
+      },
+      "description": "Zuletzt vom Auto gemeldet, siehe \"Ladestand von\".",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "fixedColor": "text",
+            "mode": "fixed"
+          },
+          "mappings": [],
+          "thresholds": {
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ],
+            "mode": "absolute"
+          },
+          "unit": "percent",
+          "noValue": "–"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 3,
+        "w": 4,
+        "x": 8,
+        "y": 3
+      },
+      "id": 3,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showPercentChange": false,
+        "textMode": "value",
+        "wideLayout": true
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "b303d37b-c95d-43d9-aece-e9ea007c523a"
+          },
+          "query": "from(bucket: \"smarthome\")\n  |> range(start: -30d)\n  |> filter(fn: (r) => r._measurement == \"car\" and r._field == \"soc\")\n  |> last()\n",
+          "refId": "A"
+        }
+      ],
+      "title": "Ladestand",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "b303d37b-c95d-43d9-aece-e9ea007c523a"
+      },
+      "description": "Zeitpunkt, zu dem das Auto den Ladestand gemeldet hat.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "fixedColor": "text",
+            "mode": "fixed"
+          },
+          "mappings": [],
+          "thresholds": {
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ],
+            "mode": "absolute"
+          },
+          "unit": "time:DD.MM. HH:mm",
+          "noValue": "–"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 3,
+        "w": 4,
+        "x": 12,
+        "y": 3
+      },
+      "id": 4,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showPercentChange": false,
+        "textMode": "value",
+        "wideLayout": true,
+        "text": {
+          "valueSize": 24
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "b303d37b-c95d-43d9-aece-e9ea007c523a"
+          },
+          "query": "from(bucket: \"smarthome\")\n  |> range(start: -30d)\n  |> filter(fn: (r) => r._measurement == \"car\" and r._field == \"soc\")\n  |> last()\n  |> map(fn: (r) => ({_value: int(v: r._time) / 1000000}))\n",
+          "refId": "A"
+        }
+      ],
+      "title": "Ladestand von",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "b303d37b-c95d-43d9-aece-e9ea007c523a"
+      },
+      "description": "AC-Ladegrenze im Auto. Das Auto hört dort von selbst auf.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "fixedColor": "text",
+            "mode": "fixed"
+          },
+          "mappings": [],
+          "thresholds": {
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ],
+            "mode": "absolute"
+          },
+          "unit": "percent",
+          "noValue": "–"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 3,
+        "w": 4,
+        "x": 16,
+        "y": 3
+      },
+      "id": 5,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showPercentChange": false,
+        "textMode": "value",
+        "wideLayout": true
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "b303d37b-c95d-43d9-aece-e9ea007c523a"
+          },
+          "query": "from(bucket: \"smarthome\")\n  |> range(start: -30d)\n  |> filter(fn: (r) => r._measurement == \"car\" and r._field == \"chargeLimit\")\n  |> last()\n",
+          "refId": "A"
+        }
+      ],
+      "title": "Ladegrenze",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "b303d37b-c95d-43d9-aece-e9ea007c523a"
+      },
+      "description": "Unter 65 % weckt das Skript das Auto nicht auf.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "text",
+                "value": 65
+              }
+            ]
+          },
+          "unit": "percent",
+          "noValue": "–"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 3,
+        "w": 4,
+        "x": 20,
+        "y": 3
+      },
+      "id": 6,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showPercentChange": false,
+        "textMode": "value",
+        "wideLayout": true
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "b303d37b-c95d-43d9-aece-e9ea007c523a"
+          },
+          "query": "from(bucket: \"smarthome\")\n  |> range(start: -30d)\n  |> filter(fn: (r) => r._measurement == \"car\" and r._field == \"soc12V\")\n  |> last()\n",
+          "refId": "A"
+        }
+      ],
+      "title": "12-V-Batterie",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "b303d37b-c95d-43d9-aece-e9ea007c523a"
+      },
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "fixedColor": "text",
+            "mode": "fixed"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "index": 0,
+                  "text": "Nicht verbunden"
+                },
+                "1": {
+                  "index": 1,
+                  "text": "Verbunden"
+                },
+                "2": {
+                  "index": 2,
+                  "text": "Wartet auf Auto"
+                },
+                "3": {
+                  "index": 3,
+                  "text": "Bereit"
+                },
+                "4": {
+                  "index": 4,
+                  "text": "Lädt"
+                },
+                "9": {
+                  "index": 5,
+                  "text": "Störung",
+                  "color": "red"
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ],
+            "mode": "absolute"
+          },
+          "unit": "none",
+          "noValue": "–"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 3,
+        "w": 3,
+        "x": 8,
+        "y": 6
+      },
+      "id": 7,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showPercentChange": false,
+        "textMode": "value",
+        "wideLayout": true
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "b303d37b-c95d-43d9-aece-e9ea007c523a"
+          },
+          "query": "from(bucket: \"smarthome\")\n  |> range(start: -10m)\n  |> filter(fn: (r) => r._measurement == \"power\" and r._field == \"chargerPlugState\")\n  |> last()\n",
+          "refId": "A"
+        }
+      ],
+      "title": "Stecker",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "b303d37b-c95d-43d9-aece-e9ea007c523a"
+      },
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "fixedColor": "text",
+            "mode": "fixed"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "1": {
+                  "index": 0,
+                  "text": "Fast"
+                },
+                "2": {
+                  "index": 1,
+                  "text": "Eco"
+                },
+                "3": {
+                  "index": 2,
+                  "text": "Eco+"
+                },
+                "4": {
+                  "index": 3,
+                  "text": "Stopp"
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ],
+            "mode": "absolute"
+          },
+          "unit": "none",
+          "noValue": "–"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 3,
+        "w": 3,
+        "x": 11,
+        "y": 6
+      },
+      "id": 8,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showPercentChange": false,
+        "textMode": "value",
+        "wideLayout": true
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "b303d37b-c95d-43d9-aece-e9ea007c523a"
+          },
+          "query": "from(bucket: \"smarthome\")\n  |> range(start: -10m)\n  |> filter(fn: (r) => r._measurement == \"power\" and r._field == \"chargerMode\")\n  |> last()\n",
+          "refId": "A"
+        }
+      ],
+      "title": "Lademodus",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "b303d37b-c95d-43d9-aece-e9ea007c523a"
+      },
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "fixedColor": "text",
+            "mode": "fixed"
+          },
+          "mappings": [],
+          "thresholds": {
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ],
+            "mode": "absolute"
+          },
+          "unit": "watt",
+          "noValue": "–"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 3,
+        "w": 3,
+        "x": 14,
+        "y": 6
+      },
+      "id": 9,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showPercentChange": false,
+        "textMode": "value",
+        "wideLayout": true
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "b303d37b-c95d-43d9-aece-e9ea007c523a"
+          },
+          "query": "from(bucket: \"smarthome\")\n  |> range(start: -10m)\n  |> filter(fn: (r) => r._measurement == \"power\" and r._field == \"chargingPower\")\n  |> last()\n",
+          "refId": "A"
+        }
+      ],
+      "title": "Ladeleistung",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "b303d37b-c95d-43d9-aece-e9ea007c523a"
+      },
+      "description": "Abfahrt der letzten Anfrage.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "fixedColor": "text",
+            "mode": "fixed"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "index": 0,
+                  "text": "–"
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ],
+            "mode": "absolute"
+          },
+          "unit": "time:DD.MM. HH:mm",
+          "noValue": "–"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 3,
+        "w": 3,
+        "x": 17,
+        "y": 6
+      },
+      "id": 10,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showPercentChange": false,
+        "textMode": "value",
+        "wideLayout": true,
+        "text": {
+          "valueSize": 24
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "b303d37b-c95d-43d9-aece-e9ea007c523a"
+          },
+          "query": "from(bucket: \"smarthome\")\n  |> range(start: -30d)\n  |> filter(fn: (r) => r._measurement == \"car\" and r._field == \"chargeDeparture\")\n  |> last()\n",
+          "refId": "A"
+        }
+      ],
+      "title": "Abfahrt",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "b303d37b-c95d-43d9-aece-e9ea007c523a"
+      },
+      "description": "– bedeutet, dass keine Ladung geplant ist.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "fixedColor": "text",
+            "mode": "fixed"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "index": 0,
+                  "text": "–"
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ],
+            "mode": "absolute"
+          },
+          "unit": "time:DD.MM. HH:mm",
+          "noValue": "–"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 3,
+        "w": 4,
+        "x": 20,
+        "y": 6
+      },
+      "id": 11,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showPercentChange": false,
+        "textMode": "value",
+        "wideLayout": true,
+        "text": {
+          "valueSize": 24
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "b303d37b-c95d-43d9-aece-e9ea007c523a"
+          },
+          "query": "from(bucket: \"smarthome\")\n  |> range(start: -30d)\n  |> filter(fn: (r) => r._measurement == \"car\" and r._field == \"chargeNextCheck\")\n  |> last()\n",
+          "refId": "A"
+        }
+      ],
+      "title": "Nächste Prüfung",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "b303d37b-c95d-43d9-aece-e9ea007c523a"
+      },
+      "description": "Vom Auto gemeldete Werte. Dazwischen ist die Linie nur verbunden.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#b45fd0"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "pointSize": 8,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "always",
+            "spanNulls": true,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            },
+            "axisWidth": 70
+          },
+          "mappings": [],
+          "thresholds": {
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ],
+            "mode": "absolute"
+          },
+          "unit": "percent",
+          "displayName": "Ladestand",
+          "min": 0,
+          "max": 100
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 9
+      },
+      "id": 12,
+      "options": {
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": false
+        },
+        "tooltip": {
+          "mode": "single",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "b303d37b-c95d-43d9-aece-e9ea007c523a"
+          },
+          "query": "from(bucket: \"smarthome\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"car\" and r._field == \"soc\")\n  |> keep(columns: [\"_time\", \"_value\"])\n",
+          "refId": "A"
+        }
+      ],
+      "title": "Ladestand",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "b303d37b-c95d-43d9-aece-e9ea007c523a"
+      },
+      "description": "Gemessen von der Wallbox.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#b45fd0"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "drawStyle": "line",
+            "fillOpacity": 15,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "pointSize": 8,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": 300000,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            },
+            "axisWidth": 70
+          },
+          "mappings": [],
+          "thresholds": {
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ],
+            "mode": "absolute"
+          },
+          "unit": "watt",
+          "displayName": "Ladeleistung",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 17
+      },
+      "id": 13,
+      "options": {
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": false
+        },
+        "tooltip": {
+          "mode": "single",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "b303d37b-c95d-43d9-aece-e9ea007c523a"
+          },
+          "query": "from(bucket: \"smarthome\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"power\" and r._field == \"chargingPower\")\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\n  |> keep(columns: [\"_time\", \"_value\"])\n",
+          "refId": "A"
+        }
+      ],
+      "title": "Ladeleistung",
+      "type": "timeseries"
+    }
+  ],
+  "refresh": "1m",
+  "schemaVersion": 39,
+  "tags": [],
+  "templating": {
+    "list": []
+  },
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "timepicker": {},
+  "timezone": "",
+  "title": "Auto laden",
+  "uid": "auto-laden",
+  "weekStart": ""
+}
