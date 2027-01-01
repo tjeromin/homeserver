@@ -579,7 +579,7 @@ example.org { ... }
 
 #### Dashboard "Strom heute"
 
-The row "EV Wallbox" shows the charging power, the car energy of today, the house consumption without the car, the plug state and the mode. In the chart "Leistung" the car is a part of "Verbrauch brutto". The charging power only comes once per minute, so the house consumption is wrong for a moment when a charge starts or ends.
+The row "EV Wallbox" shows the charging power, the car energy of today, how much of it was solar energy ("Solaranteil" in kWh and in %, same estimate as in ["Strom Historie"](#dashboard-strom-historie)), the house consumption without the car, the plug state and the mode. In the chart "Leistung" the car is a part of "Verbrauch brutto". The charging power only comes once per minute, so the house consumption is wrong for a moment when a charge starts or ends. The tile "Solaranteil" in % reuses the query of the tile in kWh (data source `-- Dashboard --`), so don't delete the kWh tile.
 
 #### Dashboard "Strom Historie"
 
@@ -588,7 +588,7 @@ The row "EV Wallbox" shows the charging power, the car energy of today, the hous
 * **Buttons**: "Zeitraum" sets the period and a matching interval, "Intervall" only changes the interval. They are links in two text panels and contain the uid of the dashboard, so adapt them if it is copied.
 * **One query for all charts**: the panel "Verbrauch" loads the values per interval, the other charts and the table reuse its result (data source `-- Dashboard --`). The tile "Verbrauch brutto" does the same for the totals. Don't delete these two panels.
 * **Calculation**: energy is the difference of the meter readings (`importedkWh`, `exportedkWh`, `totalProducedkWh`), only the carport ("Balkon") is calculated from its power. The values in `smarthome-history` belong to the 15 minutes before their timestamp, therefore the windows are shifted by 15 minutes.
-* **Car**: house = total consumption - car. The car energy is `chargedkWh15min`, including the estimated values for gaps. The solar share is an estimate from the 15-min values: the house uses the solar power first, so grid share of the car = min(car, grid import). The cost only contains the grid share, solar power counts as 0 €. Periods without zappi values count as 0.
+* **Car**: house = total consumption - car. The car energy is `chargedkWh15min`, including the estimated values for gaps. The solar share is an estimate from the 15-min values: house and car share the solar power in proportion to their consumption, so grid share of the car = car * import / (import + production), or 0 while exporting. Without a meter value the car counts as grid power. The cost only contains the grid share, solar power counts as 0 €. Periods without zappi values count as 0.
 * **Measurement gaps**: the energy of a gap is counted in the interval in which the measurement continues, so single days can be too high or even negative. Months and years are hardly affected.
 
 ### influxdb

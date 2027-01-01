@@ -592,7 +592,7 @@
       },
       "gridPos": {
         "h": 3,
-        "w": 4,
+        "w": 3,
         "x": 0,
         "y": 5
       },
@@ -663,8 +663,8 @@
       },
       "gridPos": {
         "h": 3,
-        "w": 4,
-        "x": 4,
+        "w": 3,
+        "x": 3,
         "y": 5
       },
       "id": 42,
@@ -730,8 +730,8 @@
       },
       "gridPos": {
         "h": 3,
-        "w": 4,
-        "x": 8,
+        "w": 3,
+        "x": 6,
         "y": 5
       },
       "id": 43,
@@ -770,6 +770,185 @@
         "type": "influxdb",
         "uid": "b303d37b-c95d-43d9-aece-e9ea007c523a"
       },
+      "description": "Energie vom Dach und Carport, die heute ins Auto geladen wurde. Schätzung aus 15-min-Werten wie in \"Strom Historie\": Haus und Auto teilen sich den Solarstrom im Verhältnis ihres Verbrauchs. Der Rest von \"Auto geladen heute\" ist Netzstrom.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "fixedColor": "text",
+            "mode": "fixed"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "kwatth"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 3,
+        "w": 3,
+        "x": 9,
+        "y": 5
+      },
+      "id": 47,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showPercentChange": false,
+        "textMode": "auto",
+        "wideLayout": true
+      },
+      "pluginVersion": "10.4.2",
+      "targets": [
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "b303d37b-c95d-43d9-aece-e9ea007c523a"
+          },
+          "query": "import \"date\"\nimport \"timezone\"\n\noption location = timezone.location(name: \"Europe/Berlin\")\n\n// Schaetzung wie in \"Strom Historie\": Haus und Auto teilen sich den Solarstrom im Verhaeltnis ihres Verbrauchs,\n// pro 15 min: Solaranteil = Auto * Produktion / (Import + Produktion), ohne Import ist alles Solarstrom\nsolar = (car, grid, produced) => if grid <= 0.0 then car else car * produced / (grid + produced)\n\n// Die Werte in smarthome-history gelten fuer die 15 Minuten VOR dem Zeitstempel\nhist = from(bucket: \"smarthome-history\")\n  |> range(start: date.add(d: 1m, to: today()))\n  |> filter(fn: (r) => r._measurement == \"power\")\n  |> filter(fn: (r) => (r._field == \"chargedkWh15min\" and r.device == \"zappi\") or (r._field == \"power\" and r.device == \"smartmeter\") or (r._field == \"producedPower\" and r.location == \"total\"))\n  |> keep(columns: [\"_time\", \"_field\", \"_value\"])\n  |> group()\n  |> pivot(rowKey: [\"_time\"], columnKey: [\"_field\"], valueColumn: \"_value\")\n  |> filter(fn: (r) => exists r.chargedkWh15min)\n\n// Ab dem letzten vollstaendigen 15-min-Wert zaehlen die Live-Werte\nlastHist = hist\n  |> filter(fn: (r) => exists r.power and exists r.producedPower)\n  |> last(column: \"chargedkWh15min\")\n  |> findRecord(fn: (key) => true, idx: 0)\nsince = if exists lastHist._time then lastHist._time else today()\n\n// Ohne Zaehlerwert zaehlt das Auto als Netzstrom\nhistSolar = hist\n  |> filter(fn: (r) => r._time <= since)\n  |> map(fn: (r) => ({car: r.chargedkWh15min, solar: if exists r.power and exists r.producedPower then solar(car: r.chargedkWh15min, grid: r.power, produced: r.producedPower) else 0.0}))\n\n// Summe der Minutenwerte in W -> kWh\nliveSolar = from(bucket: \"smarthome\")\n  |> range(start: since)\n  |> filter(fn: (r) => r._measurement == \"power\" and (r._field == \"chargingPower\" or r._field == \"power\" or r._field == \"producedPower\" or r._field == \"producedPowerBalkon\"))\n  // negative Produktion zaehlt als 0\n  |> map(fn: (r) => ({r with _value: if r._field == \"producedPower\" and r._value < 0.0 then 0.0 else r._value}))\n  |> keep(columns: [\"_time\", \"_field\", \"_value\"])\n  |> group(columns: [\"_field\"])\n  |> aggregateWindow(every: 1m, fn: mean, timeSrc: \"_start\", createEmpty: false)\n  |> aggregateWindow(every: 15m, fn: sum, timeSrc: \"_start\", createEmpty: false)\n  |> group()\n  |> pivot(rowKey: [\"_time\"], columnKey: [\"_field\"], valueColumn: \"_value\")\n  |> filter(fn: (r) => exists r.chargingPower and exists r.power and exists r.producedPower and exists r.producedPowerBalkon)\n  |> map(fn: (r) => ({car: r.chargingPower / 60000.0, solar: solar(car: r.chargingPower, grid: r.power, produced: r.producedPower + r.producedPowerBalkon) / 60000.0}))\n\n// solar in kWh, share = Anteil an der geladenen Energie (0 ohne Ladung)\nunion(tables: [histSolar, liveSolar])\n  |> group()\n  |> reduce(identity: {solar: 0.0, car: 0.0}, fn: (r, accumulator) => ({solar: accumulator.solar + r.solar, car: accumulator.car + r.car}))\n  |> map(fn: (r) => ({solar: r.solar, share: if r.car > 0.0 then r.solar / r.car else 0.0}))\n",
+          "refId": "A"
+        }
+      ],
+      "title": "Solaranteil",
+      "transformations": [
+        {
+          "id": "filterFieldsByName",
+          "options": {
+            "include": {
+              "names": [
+                "solar"
+              ]
+            }
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {},
+            "indexByName": {
+              "solar": 0
+            },
+            "renameByName": {}
+          }
+        }
+      ],
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "datasource",
+        "uid": "-- Dashboard --"
+      },
+      "description": "Anteil des Solarstroms an der Energie, die heute ins Auto geladen wurde. Ohne Ladung 0 %. Schätzung wie in \"Strom Historie\": Haus und Auto teilen sich den Solarstrom im Verhältnis ihres Verbrauchs.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "fixedColor": "text",
+            "mode": "fixed"
+          },
+          "decimals": 1,
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "percentunit"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 3,
+        "w": 3,
+        "x": 12,
+        "y": 5
+      },
+      "id": 48,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showPercentChange": false,
+        "textMode": "auto",
+        "wideLayout": true
+      },
+      "pluginVersion": "10.4.2",
+      "targets": [
+        {
+          "datasource": {
+            "type": "datasource",
+            "uid": "-- Dashboard --"
+          },
+          "panelId": 47,
+          "refId": "A"
+        }
+      ],
+      "title": "Solaranteil",
+      "transformations": [
+        {
+          "id": "filterFieldsByName",
+          "options": {
+            "include": {
+              "names": [
+                "share"
+              ]
+            }
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {},
+            "indexByName": {
+              "share": 0
+            },
+            "renameByName": {}
+          }
+        }
+      ],
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "b303d37b-c95d-43d9-aece-e9ea007c523a"
+      },
       "description": "Verbrauch brutto heute - Auto geladen heute",
       "fieldConfig": {
         "defaults": {
@@ -797,8 +976,8 @@
       },
       "gridPos": {
         "h": 3,
-        "w": 4,
-        "x": 12,
+        "w": 3,
+        "x": 15,
         "y": 5
       },
       "id": 44,
@@ -894,8 +1073,8 @@
       },
       "gridPos": {
         "h": 3,
-        "w": 4,
-        "x": 16,
+        "w": 3,
+        "x": 18,
         "y": 5
       },
       "id": 45,
@@ -982,8 +1161,8 @@
       },
       "gridPos": {
         "h": 3,
-        "w": 4,
-        "x": 20,
+        "w": 3,
+        "x": 21,
         "y": 5
       },
       "id": 46,
