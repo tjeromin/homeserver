@@ -178,37 +178,6 @@ Do this before major version upgrades of iobroker, nextcloud, mariadb and influx
 * Commit the changed compose file.
 * After a few days without problems: `docker rmi rollback/<container>:old` and delete the backup folder.
 
-### Open cleanup (iobroker v8 -> v9)
-
-Delete by **2026-12-31** at the latest, if iobroker has run without problems. Then remove this section. The backup folder contains a copy of `env_files` (passwords and tokens) and is on the system disk, so don't keep it longer.
-
-| What | Why it exists |
-|---|---|
-| `/home/pavillon/upgrade_2026-12-27_iobroker-v9/` | v8 data (`iobroker.tar`), config copies, `env_files` |
-| images `rollback/iobroker:old`, `buanet/iobroker:latest-v8` | rollback to v8 (same image) |
-| image `buanet/iobroker:latest-v7` | old version |
-| image `buanet/iobroker:latest-v10` | only tested, v10 is skipped |
-
-```bash
-rm -rf /home/pavillon/upgrade_2026-12-27_iobroker-v9   # no rollback to v8 after this
-docker rmi rollback/iobroker:old buanet/iobroker:latest-v7 buanet/iobroker:latest-v8 buanet/iobroker:latest-v10
-```
-
-Keep `buanet/iobroker:latest-v11` (in use), `buanet/iobroker:latest-v9` (rollback, see next section) and `./iobroker/backups`.
-
-### Open cleanup (iobroker js-controller 7, v11 and adapters)
-
-Delete by **2027-01-07** at the latest, if iobroker has run without problems. Then remove this section. The first two folders also contain a copy of `env_files`.
-
-```bash
-rm -rf /home/pavillon/upgrade_2026-12-28_iobroker-js7   # no rollback to js-controller 5 after this
-rm -rf /home/pavillon/upgrade_2026-12-28_iobroker-v11   # no rollback to v9 after this
-docker rmi buanet/iobroker:latest-v9
-rm -rf /home/pavillon/upgrade_2026-12-28_iobroker-adapters   # state before the remaining adapter updates (step 3)
-rm -rf /home/pavillon/upgrade_2026-12-28_iobroker-zappi   # state before the zappi script, also contains the old dashboards
-rm -rf /home/pavillon/upgrade_2026-12-28_zappi-energy   # only after plans/zappi-energy-history.md is finished; contains the InfluxDB token
-```
-
 ### Rollback
 
 * Stop the service: `docker compose stop <service>`
@@ -309,8 +278,6 @@ rm -rf /home/pavillon/upgrade_2026-12-28_zappi-energy   # only after plans/zappi
   * The image only provides the base system and Node.js. js-controller and the adapters live in `./iobroker` and are updated separately (adapters in the admin interface, port 8081).
   * A new image major version (`latest-v11` -> ...) usually brings a new Node.js version, which older adapters may not support. Update the adapters first, as far as they support the old Node.js version, and read the [image docs](https://docs.buanet.de/iobroker-docker-image/docs/).
   * Don't use the `latest` tag.
-  * `OFFLINE_MODE=true` is no longer needed since `latest-v9`. Only for a rollback to `latest-v8` it has to be added again (`environment`), otherwise the container restarts endlessly, because the nodesource repository for Node.js 18 on Debian 11 is gone (404).
-  * `latest-v9` replaces `./iobroker/iobroker` with its own version on the first start. That version is not tested with `latest-v8` (which already failed with `#!/usr/bin/bash` as the first line), so for a rollback restore the whole `./iobroker` folder from the backup.
   * Adapters and js-controller depend on the Node.js version of the image, see [plan](#plan-iobroker-updates).
   * Don't use `iobroker upgrade self` or `maintenance upgrade` before step 3 of the [plan](#plan-iobroker-updates): they install the newest js-controller.
   * With a new Node.js version the compiled modules must be rebuilt, otherwise they don't load. Do this while ioBroker is stopped, with the new image (first in the test copy, then live):
@@ -372,14 +339,7 @@ Status 2026-12-28, after step 2: image `latest-v11` (v11.1.0, Node.js 22), js-co
 * All instances run without errors, the devices are connected and new values arrive in influxdb. Power values were missing for about 3 minutes in each step.
 * `@iobroker/adapter-core@3.4.1` is installed in `./iobroker`, because js-controller 7.2.2 or newer needs it. If it is missing, admin installs it by itself at its start. Don't install or update adapters while this is running, otherwise the two installations overwrite each other.
 
-Rollback, possible until the backups are deleted. Set `image: buanet/iobroker:latest-v9` in `docker-compose.yaml`, then:
-```bash
-BK=/home/pavillon/upgrade_2026-12-28_iobroker-v11   # state before step 2; before step 1: ..._iobroker-js7
-docker compose stop -t 60 iobroker
-mv iobroker "$BK/iobroker-failed" && tar xf "$BK/iobroker.tar"
-docker compose up -d iobroker
-```
-Don't restore an ioBroker backup (`./iobroker/backups`) that was created with js-controller 7 in an older version, this isn't supported.
+A rollback to the state before steps 1 and 2 is no longer possible, the backups are deleted. Don't restore an ioBroker backup (`./iobroker/backups`) that was created with js-controller 7 in an older version, this isn't supported.
 
 **Step 3: newest adapters**
 

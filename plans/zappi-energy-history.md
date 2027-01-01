@@ -41,7 +41,7 @@ The counter in these tests was calculated from the minute values. **Not tested y
 
 ## Steps
 
-1. **Backup** in `/home/pavillon/upgrade_2026-12-28_zappi-energy`
+1. **Backup** in `/home/pavillon/upgrade_2026-12-28_zappi-energy` (folder deleted, noticed on 2027-01-01: the files named in steps 1 and 4 no longer exist there)
    * [x] The whole bucket `smarthome-history` as CSV per quarter (1,151,375 values, same number as in the bucket). `influx backup` needs an operator token, the existing one isn't enough.
    * [x] The ioBroker script (`script-object.json`, **contains the InfluxDB token**) and the dashboards "Strom heute" and "Strom Historie".
    * [x] Car kWh, solar share and cost of 2025, 2026 (until 27 Dec) and 2026-12-27 for the comparison (`before.json`).
@@ -57,7 +57,7 @@ The counter in these tests was calculated from the minute values. **Not tested y
    * [x] Test both fixes, see "Gaps".
    * [x] Script: `influxdb_export_zappi.new.js` is live in ioBroker since 2026-12-28 22:36 UTC, the values of the last 3 days stayed the same. The version before is `script-object-step2.json` (**contains the InfluxDB token**).
    * [x] Imported `estimates.lp` into `smarthome-history` on 2026-12-28: 80 missing windows and the end of the charge on 2026-12-26, 62.68 kWh. The total is now 2,249.19 kWh, no other value changed.
-   * [ ] On 2026-12-30: check that the window 2026-12-26 16:00 UTC still has 0.2448 kWh. If the script was restarted before, it is 0 again; then import `estimates.lp` again.
+   * [x] Checked on 2027-01-01: the window 2026-12-26 16:00 UTC still has 0.2448 kWh, `estimates.lp` does not have to be imported again.
    * [ ] At the next real gap during a charge: compare the estimate with the smart meter.
 5. **Dashboards** (4 queries, nothing else in Grafana reads the old field from this bucket)
    * [x] "Strom Historie", panels 24 (totals) and 1 (per interval): use `chargedkWh15min`, convert only the grid power: grid share = min(car kWh, grid W * 0.00025, at least 0). Remove the factor from the sums `car` and `carGrid`.
