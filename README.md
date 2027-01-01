@@ -53,6 +53,35 @@ zappi -> myenergi cloud -> ioBroker script -+-> smarthome          (live, every 
 * **The API is unofficial**, myenergi can change it at any time ([documentation of the community](https://github.com/twonk/MyEnergi-App-Api)). The rows of `cgi-jday` are in UTC and belong to the minute before their time.
 * **Change the script**: in ioBroker (port 8081) -> Scripts, then update the copy in git. Never commit the token.
 
+### Start a charge from Grafana
+
+**Not in use yet** (2027-01-01): open steps in the [plan](plans/grafana-infinity-actions.md).
+
+In the dashboard "Auto laden" you select the target SoC, the mode (Eco, Eco+ or Fast) and optionally a departure. The ioBroker script `wallbox_charge` (copy without the InfluxDB token: [iobroker_scripts/wallbox_charge.js](iobroker_scripts/wallbox_charge.js)) does the rest:
+
+```
+Grafana form -> Infinity data source "Wallbox" -> script wallbox_charge (port 8095, docker network only)
+                                                    |-> adapter bluelink -> car: read the SoC, set the charge limit
+                                                    |-> myenergi cloud  -> zappi: mode, smart boost
+                                                    +-> InfluxDB, measurement "car"
+```
+
+* **Test mode**: with `const testMode = true;` at the top of the script it checks and logs everything, but never changes the car or the zappi. The messages in the dashboard then start with "TEST:".
+* **Checks**: at the start and at the calculated end, with a departure also every 30 minutes in between, never more often. The car is woken up at most once per 30 minutes and only if its 12 V battery has at least 65 %.
+* **Afterwards the zappi is in the mode Stopped.** The car doesn't charge the next time it is plugged in until a mode is selected.
+* **The zappi must be unlocked** if it asks for a PIN. Without a departure the request is rejected, with a departure the script looks again every 30 minutes.
+* **Stop a charge**: select "Stop" in the myenergi app. The script notices it at the next check and ends its plan. To stop everything, disable the script in ioBroker, cancel the smart boost in the myenergi app and check the charge limit in the Bluelink app.
+* **Token** between Grafana and the script: `WALLBOX_TOKEN` in `env_files/wallbox.env` (not in git and not in the nightly backup), the same value is stored in the data source "Wallbox". A changed file only takes effect when the container is recreated.
+* **Bluelink**: the adapter `bluelink` 3.1.37 has the login of the car and can also unlock it. Therefore the login of the ioBroker admin page must be switched on before the login data is entered. The Hyundai cloud is unofficial and can change at any time.
+* **Values** (bucket `smarthome`, measurement `car`):
+
+  | Field | Content |
+  |---|---|
+  | `soc`, `soc12V`, `chargeLimit` | %, timestamp = time reported by the car |
+  | `chargeTarget`, `chargeModeRequested`, `chargeDeparture` | last request: %, 1 Fast / 2 Eco / 3 Eco+, ms since 1970 (0 = none) |
+  | `chargePlannedkWh`, `chargeNextCheck` | calculated kWh, time of the next check in ms since 1970 (0 = no plan) |
+  | `chargeResult` | text of the last message |
+
 ## Mounted folders
 
 Everything outside these folders is lost when a container is recreated, e.g. by an upgrade. Checked on 2026-12-27: the running containers match the compose files, and all important data is on the host.
@@ -390,7 +419,7 @@ Don't restore an ioBroker backup (`./iobroker/backups`) that was created with js
 
 * **Rules**
   * Read the [upgrade guide](https://grafana.com/docs/grafana/latest/upgrade-guide/) for breaking changes, especially for major versions.
-  * Update the plugins before upgrading Grafana.
+  * Update the plugins before upgrading Grafana. The versions of `yesoreyeram-infinity-datasource` and `volkovlabs-form-panel` are pinned in `grafana/grafana.ini` (`preinstall`), raise them by hand. They are installed at the start of Grafana.
 * **Backup**
   ```bash
   docker compose stop grafana
@@ -406,6 +435,7 @@ Don't restore an ioBroker backup (`./iobroker/backups`) that was created with js
   * `curl -s localhost:3000/api/health` shows `"database": "ok"` and the new version.
   * `docker logs --since 10m grafana` shows no migration or plugin errors.
   * Login works, the dashboards show data, and the InfluxDB data source passes "Save & test".
+  * The form in "Auto laden" still works: send a request while the car isn't plugged in, "Letzte Meldung" must show a new message.
 
 ### Upgrade pihole
 
@@ -566,7 +596,7 @@ example.org { ... }
 
 ### grafana
 
-`grafana/dashboards/` holds exports of all dashboards: "Batterie Simulation", "Strom heute", "Strom Historie" (these three have input boxes for the prices) and "System Stats". Grafana uses its own copy in `grafana.db`, so export a dashboard again after changing it in Grafana.
+`grafana/dashboards/` holds exports of all dashboards: "Batterie Simulation", "Strom heute", "Strom Historie" (these three have input boxes for the prices), "System Stats" and "Auto laden" ([start a charge](#start-a-charge-from-grafana), not imported yet). Grafana uses its own copy in `grafana.db`, so export a dashboard again after changing it in Grafana.
 
 #### Dashboard "Batterie Simulation"
 

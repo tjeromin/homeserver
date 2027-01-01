@@ -112,6 +112,7 @@ services:
       - ./iobroker:/opt/iobroker
     env_file:
       - ./env_files/myenergi.env
+      - ./env_files/wallbox.env
 
   influxdb:
     image: influxdb:2
